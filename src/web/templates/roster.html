@@ -1,0 +1,278 @@
+{% extends "base.html" %}
+
+{% block title %}Excel 名单管理 - 身份证识别系统{% endblock %}
+
+{% block content %}
+<div class="roster-page-wrapper">
+    <div class="card">
+        <div class="card-header">
+            <h3>当前项目人员名单 (list.xlsx)</h3>
+            <div class="header-actions">
+                <button class="btn btn-outline" onclick="copyMissingPeople()" title="复制缺失人员文本到剪贴板">
+                    复制缺失名单
+                </button>
+                <button class="btn btn-outline" onclick="exportMissingPeople()" title="按需将缺失人员导出为 Excel 文件">
+                    导出缺失 Excel
+                </button>
+                <button class="btn btn-primary" onclick="openAddPersonModal()">
+                    添加人员
+                </button>
+                <label class="btn btn-outline file-upload-btn" style="margin-bottom: 0; font-weight: normal;">
+                    替换上传 Excel
+                    <input type="file" id="excel-file-input" accept=".xlsx,.xls" style="display: none;" onchange="uploadExcelFile(this)">
+                </label>
+            </div>
+        </div>
+
+        <div class="card-body">
+            <!-- 状态筛选与搜索条 -->
+            <div class="panel-search-bar mb-3" style="flex-wrap: wrap;">
+                <div class="filter-group">
+                    <button class="btn-filter active" id="roster-tab-all" onclick="setRosterFilter('ALL', this)">全部 (<span id="cnt-all">0</span>)</button>
+                    <button class="btn-filter" id="roster-tab-missing" onclick="setRosterFilter('MISSING', this)">缺失人员 (<span id="cnt-missing">0</span>)</button>
+                    <button class="btn-filter" id="roster-tab-matched" onclick="setRosterFilter('MATCHED', this)">已识别 (<span id="cnt-matched">0</span>)</button>
+                </div>
+                <input type="text" id="roster-search" placeholder="搜索姓名、序号或身份证号..." oninput="applyRosterView()">
+                <span class="badge badge-info" id="roster-count-badge">显示 0 人</span>
+            </div>
+
+            <div class="table-container">
+                <table class="data-table">
+                    <thead>
+                        <tr>
+                            <th width="80" class="sortable-th" onclick="sortRoster('index')">序号 <span class="sort-ind" id="rsort-index">▲</span></th>
+                            <th width="110" class="sortable-th" onclick="sortRoster('name')">姓名 <span class="sort-ind" id="rsort-name"></span></th>
+                            <th width="190" class="sortable-th" onclick="sortRoster('id_number')">身份证号 <span class="sort-ind" id="rsort-id_number"></span></th>
+                            <th width="90" class="sortable-th" onclick="sortRoster('is_matched')">识别状态 <span class="sort-ind" id="rsort-is_matched"></span></th>
+                            <th width="70">性别</th>
+                            <th width="115" class="sortable-th" onclick="sortRoster('birth_date')">出生日期 <span class="sort-ind" id="rsort-birth_date"></span></th>
+                            <th width="100">发证省份</th>
+                            <th width="105">国标合法性</th>
+                        </tr>
+                    </thead>
+                    <tbody id="roster-table-body">
+                        <tr><td colspan="8" class="text-center text-muted">正在加载名单数据...</td></tr>
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    </div>
+</div>
+
+<!-- 添加人员模态框 -->
+<div id="modal-add-person" class="modal">
+    <div class="modal-content">
+        <div class="modal-header">
+            <h3>新增人员记录</h3>
+            <span class="close-btn" onclick="closeAddPersonModal()">&times;</span>
+        </div>
+        <div class="modal-body">
+            <div class="form-group mb-2">
+                <label>序号 (留空则自动递增):</label>
+                <input type="text" id="add-index" class="input-field" placeholder="例如 1 或 001">
+            </div>
+            <div class="form-group mb-2">
+                <label>姓名 *:</label>
+                <input type="text" id="add-name" class="input-field" placeholder="例如 张三">
+            </div>
+            <div class="form-group mb-2">
+                <label>18位居民身份证号码 *:</label>
+                <input type="text" id="add-id" class="input-field" placeholder="例如 11010119900307002X">
+            </div>
+        </div>
+        <div class="modal-footer">
+            <button class="btn btn-secondary" onclick="closeAddPersonModal()">取消</button>
+            <button class="btn btn-primary" onclick="submitAddPerson()">保存并追加到 Excel</button>
+        </div>
+    </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+let allRoster = [];
+let rosterFilter = "ALL"; // ALL | MISSING | MATCHED
+let rosterSortKey = "index";
+let rosterSortAsc = true;
+
+document.addEventListener("DOMContentLoaded", () => {
+    loadRoster();
+});
+
+function loadRoster() {
+    fetch("/api/roster")
+    .then(r => r.json())
+    .then(data => {
+        allRoster = data.records || [];
+        const total = allRoster.length;
+        const matched = allRoster.filter(r => r.is_matched).length;
+        const missing = total - matched;
+        document.getElementById("cnt-all").innerText = total;
+        document.getElementById("cnt-matched").innerText = matched;
+        document.getElementById("cnt-missing").innerText = missing;
+        applyRosterView();
+    })
+    .catch(err => showToast("加载名单失败: " + err, "error"));
+}
+
+function setRosterFilter(mode, btn) {
+    rosterFilter = mode;
+    document.querySelectorAll("#roster-tab-all, #roster-tab-missing, #roster-tab-matched")
+        .forEach(b => b.classList.remove("active"));
+    if (btn) btn.classList.add("active");
+    applyRosterView();
+}
+
+function sortRoster(key) {
+    if (rosterSortKey === key) {
+        rosterSortAsc = !rosterSortAsc;
+    } else {
+        rosterSortKey = key;
+        rosterSortAsc = true;
+    }
+    document.querySelectorAll("[id^='rsort-']").forEach(el => el.innerText = "");
+    const ind = document.getElementById("rsort-" + key);
+    if (ind) ind.innerText = rosterSortAsc ? "▲" : "▼";
+    applyRosterView();
+}
+
+function applyRosterView() {
+    const query = (document.getElementById("roster-search").value || "").trim().toLowerCase();
+    let list = allRoster.filter(r => {
+        if (rosterFilter === "MISSING" && r.is_matched) return false;
+        if (rosterFilter === "MATCHED" && !r.is_matched) return false;
+        if (!query) return true;
+        return String(r.index || "").toLowerCase().includes(query) ||
+            (r.name || "").toLowerCase().includes(query) ||
+            (r.id_number || "").toLowerCase().includes(query);
+    });
+
+    list.sort((a, b) => {
+        let cmp = 0;
+        if (rosterSortKey === "is_matched") {
+            cmp = Number(a.is_matched) - Number(b.is_matched);
+        } else {
+            const va = String(a[rosterSortKey] || "");
+            const vb = String(b[rosterSortKey] || "");
+            cmp = va.localeCompare(vb, "zh-CN", { numeric: true, sensitivity: "base" });
+        }
+        return rosterSortAsc ? cmp : -cmp;
+    });
+
+    renderRoster(list);
+}
+
+function renderRoster(records) {
+    const tbody = document.getElementById("roster-table-body");
+    document.getElementById("roster-count-badge").innerText = `显示 ${records.length} 人`;
+
+    if (records.length === 0) {
+        const emptyMsg = rosterFilter === "MISSING"
+            ? "所有名单人员均已识别完成，无缺失人员"
+            : "暂无符合条件的人员记录";
+        tbody.innerHTML = `<tr><td colspan="8" class="text-center text-muted">${emptyMsg}</td></tr>`;
+        return;
+    }
+
+    tbody.innerHTML = records.map(r => `
+        <tr>
+            <td class="bold-text mono-text">${escapeHtml(String(r.index))}</td>
+            <td class="bold-text text-cyan">${escapeHtml(r.name)}</td>
+            <td class="mono-text">${escapeHtml(r.id_number)}</td>
+            <td>
+                <span class="badge ${r.is_matched ? 'badge-success' : 'badge-review'}">
+                    ${r.is_matched ? '已识别' : '缺失'}
+                </span>
+            </td>
+            <td>${escapeHtml(r.gender)}</td>
+            <td class="mono-text">${escapeHtml(r.birth_date)}</td>
+            <td>${escapeHtml(r.province)}</td>
+            <td>
+                <span class="badge ${r.is_valid ? 'badge-success' : 'badge-danger'}">
+                    ${r.is_valid ? '合法' : '格式有误'}
+                </span>
+            </td>
+        </tr>
+    `).join("");
+}
+
+function copyMissingPeople() {
+    const missing = allRoster.filter(r => !r.is_matched);
+    if (missing.length === 0) {
+        showToast("当前没有缺失人员", "success");
+        return;
+    }
+    const text = "序号\t姓名\t身份证号\n" +
+        missing.map(m => `${m.index}\t${m.name}\t${m.id_number}`).join("\n");
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(text)
+            .then(() => showToast(`已复制 ${missing.length} 名缺失人员到剪贴板（可直接粘贴到表格）`, "success"))
+            .catch(() => showToast("复制失败，请手动选中表格内容复制", "error"));
+    } else {
+        showToast("当前浏览器不支持剪贴板 API，请切换至“缺失人员”标签直接查看", "info");
+    }
+}
+
+function openAddPersonModal() {
+    document.getElementById("modal-add-person").style.display = "flex";
+}
+function closeAddPersonModal() {
+    document.getElementById("modal-add-person").style.display = "none";
+}
+
+function submitAddPerson() {
+    const idx = document.getElementById("add-index").value;
+    const name = document.getElementById("add-name").value;
+    const idNum = document.getElementById("add-id").value;
+
+    fetch("/api/roster/add", {
+        method: "POST",
+        headers: {"Content-Type": "application/json"},
+        body: JSON.stringify({index: idx, name: name, id_number: idNum})
+    })
+    .then(r => r.json())
+    .then(d => {
+        if (d.success) {
+            showToast("成功添加人员并同步至 Excel！", "success");
+            closeAddPersonModal();
+            document.getElementById("add-index").value = "";
+            document.getElementById("add-name").value = "";
+            document.getElementById("add-id").value = "";
+            loadRoster();
+        } else {
+            showToast(d.error || "添加失败", "error");
+        }
+    });
+}
+
+function uploadExcelFile(input) {
+    if (!input.files || input.files.length === 0) return;
+    const formData = new FormData();
+    formData.append("file", input.files[0]);
+
+    fetch("/api/roster/upload", {
+        method: "POST",
+        body: formData
+    })
+    .then(r => r.json())
+    .then(d => {
+        if (d.success) {
+            showToast("Excel 名单替换成功！", "success");
+            loadRoster();
+        } else {
+            showToast(d.error || "上传失败", "error");
+        }
+    });
+}
+
+function exportMissingPeople() {
+    const missingCount = allRoster.filter(r => !r.is_matched).length;
+    if (missingCount === 0) {
+        showToast("所有人都已识别，没有缺失人员！", "success");
+        return;
+    }
+    showToast(`正在导出 ${missingCount} 名缺失人员 Excel...`, "info");
+    window.location.href = "/api/roster/missing/export";
+}
+</script>
+{% endblock %}

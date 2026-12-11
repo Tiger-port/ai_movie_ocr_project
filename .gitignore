@@ -1,0 +1,56 @@
+# Python 缓存与构建产物
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+build/
+dist/
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# 虚拟环境
+.venv/
+venv/
+env/
+ENV/
+
+# IDE 与编辑器配置
+.vscode/
+.idea/
+*.swp
+*.swo
+.DS_Store
+Thumbs.db
+
+# ── 敏感业务数据与运行期目录（严禁提交到公开仓库） ──
+input_videos/
+output_videos/
+review/
+data/
+cache/
+logs/
+project/
+
+# 常见个人隐私与媒体/表格文件兜底忽略
+*.db
+*.db-journal
+*.db-wal
+*.xlsx
+*.xls
+*.csv
+*.log
+*.mp4
+*.mov
+*.MOV
+*.avi
+*.mkv
+*.jpg
+*.JPG
+*.jpeg
+*.png
+*.webp
+*.bmp

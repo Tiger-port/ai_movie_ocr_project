@@ -1,0 +1,198 @@
+{% extends "base.html" %}
+
+{% block title %}结果报表与历史日志 - 身份证识别系统{% endblock %}
+
+{% block content %}
+<div class="results-page-wrapper">
+    <div class="card">
+        <div class="card-header">
+            <h3>识别结果与重命名流水报表 (results.csv)</h3>
+            <div class="header-actions">
+                <button class="btn btn-outline" onclick="loadResults()">刷新</button>
+                <button class="btn btn-primary" onclick="exportCSV()">导出 CSV</button>
+            </div>
+        </div>
+
+        <div class="card-body">
+            <div class="panel-search-bar mb-3" style="flex-wrap: wrap;">
+                <div class="filter-group">
+                    <button class="btn-filter active" id="res-tab-all" onclick="setResultFilter('ALL', this)">全部</button>
+                    <button class="btn-filter" id="res-tab-success" onclick="setResultFilter('SUCCESS', this)">仅成功</button>
+                    <button class="btn-filter" id="res-tab-review" onclick="setResultFilter('REVIEW', this)">仅复核</button>
+                </div>
+                <input type="text" id="result-search" placeholder="搜索原文件名、识别姓名、新文件名..." oninput="applyResultsView()">
+                <span class="badge badge-info" id="results-count-badge">共 0 条</span>
+                <button class="btn btn-sm btn-outline ml-auto" onclick="toggleLogViewer()" id="btn-toggle-log">
+                    查看系统运行日志 (.log)
+                </button>
+            </div>
+
+            <!-- 系统运行原始日志区域 (默认折叠) -->
+            <div id="runtime-log-panel" style="display: none; margin-bottom: 10px;">
+                <div class="card">
+                    <div class="card-header">
+                        <span>最新日志文件: <span id="log-filename-badge" class="mono-text">加载中...</span></span>
+                        <button class="btn btn-sm btn-outline" onclick="loadRecentLogs()">刷新日志</button>
+                    </div>
+                    <div class="card-body" style="padding: 0;">
+                        <div class="log-console" id="detail-log-console" style="height: 220px; border-radius: 0; border: none;">
+                            <div class="log-line text-muted">正在加载日志...</div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <div class="table-container">
+                <table class="data-table">
+                    <thead>
+                        <tr>
+                            <th class="sortable-th" onclick="sortResults('原文件名')">原文件名 <span class="sort-ind" id="ressort-原文件名"></span></th>
+                            <th width="95" class="sortable-th" onclick="sortResults('识别姓名')">识别姓名 <span class="sort-ind" id="ressort-识别姓名"></span></th>
+                            <th width="155">身份证号</th>
+                            <th width="80" class="sortable-th" onclick="sortResults('Excel序号')">Excel序号 <span class="sort-ind" id="ressort-Excel序号"></span></th>
+                            <th width="80" class="sortable-th" onclick="sortResults('状态')">状态 <span class="sort-ind" id="ressort-状态"></span></th>
+                            <th class="sortable-th" onclick="sortResults('最终文件名')">新文件名 (重命名结果) <span class="sort-ind" id="ressort-最终文件名"></span></th>
+                            <th>说明 / 错误原因</th>
+                            <th width="150" class="sortable-th" onclick="sortResults('处理时间')">处理时间 <span class="sort-ind" id="ressort-处理时间">▼</span></th>
+                        </tr>
+                    </thead>
+                    <tbody id="results-table-body">
+                        <tr><td colspan="8" class="text-center text-muted">正在加载历史报表...</td></tr>
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+let allResults = [];
+let resultStatusFilter = "ALL";
+let resultSortKey = "处理时间";
+let resultSortAsc = false;
+let showingLogs = false;
+
+document.addEventListener("DOMContentLoaded", () => {
+    loadResults();
+});
+
+function loadResults() {
+    fetch("/api/results")
+    .then(r => r.json())
+    .then(d => {
+        allResults = d.records || [];
+        applyResultsView();
+    })
+    .catch(err => {
+        document.getElementById("results-table-body").innerHTML = `<tr><td colspan="8" class="text-center text-danger">加载结果报表失败: ${err}</td></tr>`;
+    });
+}
+
+function setResultFilter(status, btn) {
+    resultStatusFilter = status;
+    document.querySelectorAll("#res-tab-all, #res-tab-success, #res-tab-review")
+        .forEach(b => b.classList.remove("active"));
+    if (btn) btn.classList.add("active");
+    applyResultsView();
+}
+
+function sortResults(key) {
+    if (resultSortKey === key) {
+        resultSortAsc = !resultSortAsc;
+    } else {
+        resultSortKey = key;
+        resultSortAsc = (key !== "处理时间");
+    }
+    document.querySelectorAll("[id^='ressort-']").forEach(el => el.innerText = "");
+    const ind = document.getElementById("ressort-" + key);
+    if (ind) ind.innerText = resultSortAsc ? "▲" : "▼";
+    applyResultsView();
+}
+
+function applyResultsView() {
+    const query = (document.getElementById("result-search").value || "").trim().toLowerCase();
+    let list = allResults.filter(r => {
+        if (resultStatusFilter === "SUCCESS" && r["状态"] !== "SUCCESS") return false;
+        if (resultStatusFilter === "REVIEW" && r["状态"] === "SUCCESS") return false;
+        if (!query) return true;
+        return (r["原文件名"] || "").toLowerCase().includes(query) ||
+            (r["识别姓名"] || "").toLowerCase().includes(query) ||
+            (r["最终文件名"] || "").toLowerCase().includes(query) ||
+            (r["识别身份证号"] || "").toLowerCase().includes(query);
+    });
+
+    list.sort((a, b) => {
+        const va = String(a[resultSortKey] || "");
+        const vb = String(b[resultSortKey] || "");
+        const cmp = va.localeCompare(vb, "zh-CN", { numeric: true, sensitivity: "base" });
+        return resultSortAsc ? cmp : -cmp;
+    });
+
+    renderResults(list);
+}
+
+function renderResults(records) {
+    const tbody = document.getElementById("results-table-body");
+    document.getElementById("results-count-badge").innerText = `共 ${records.length} 条`;
+
+    if (records.length === 0) {
+        tbody.innerHTML = '<tr><td colspan="8" class="text-center text-muted">暂无符合条件的处理记录</td></tr>';
+        return;
+    }
+
+    tbody.innerHTML = records.map(r => {
+        let badgeCls = "badge-review";
+        if (r["状态"] === "SUCCESS") badgeCls = "badge-success";
+        else if (r["状态"] === "FAILED") badgeCls = "badge-danger";
+
+        return `
+            <tr>
+                <td class="bold-text">${escapeHtml(r["原文件名"] || "")}</td>
+                <td>${escapeHtml(r["识别姓名"] || "-")}</td>
+                <td class="mono-text">${escapeHtml(r["识别身份证号"] || "-")}</td>
+                <td class="mono-text">${escapeHtml(r["Excel序号"] || "-")}</td>
+                <td><span class="badge ${badgeCls}">${escapeHtml(r["状态"] || "")}</span></td>
+                <td class="text-cyan bold-text">${escapeHtml(r["最终文件名"] || "-")}</td>
+                <td class="text-muted">${escapeHtml(r["错误原因"] || "正常")}</td>
+                <td class="mono-text">${escapeHtml(r["处理时间"] || "-")}</td>
+            </tr>
+        `;
+    }).join("");
+}
+
+function exportCSV() {
+    window.location.href = "/api/results/export";
+}
+
+function toggleLogViewer() {
+    showingLogs = !showingLogs;
+    const panel = document.getElementById("runtime-log-panel");
+    const btn = document.getElementById("btn-toggle-log");
+    if (showingLogs) {
+        panel.style.display = "block";
+        btn.innerText = "收起系统日志";
+        loadRecentLogs();
+    } else {
+        panel.style.display = "none";
+        btn.innerText = "查看系统运行日志 (.log)";
+    }
+}
+
+function loadRecentLogs() {
+    fetch("/api/logs/recent")
+    .then(r => r.json())
+    .then(data => {
+        document.getElementById("log-filename-badge").innerText = data.filename || "无";
+        const consoleEl = document.getElementById("detail-log-console");
+        const lines = data.lines || [];
+        consoleEl.innerHTML = lines.map(line => `<div class="log-line">${escapeHtml(line)}</div>`).join("");
+        consoleEl.scrollTop = consoleEl.scrollHeight;
+    })
+    .catch(err => {
+        document.getElementById("detail-log-console").innerHTML = `<div class="log-line text-danger">读取日志失败: ${err}</div>`;
+    });
+}
+</script>
+{% endblock %}

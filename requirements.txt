@@ -1,0 +1,25 @@
+# ====================================================================
+# 核心视觉与深度学习依赖
+# 说明：
+# - GPU 环境（NVIDIA CUDA）：安装 paddlepaddle-gpu
+# - 纯 CPU 环境：将下方 paddlepaddle-gpu 替换为 paddlepaddle>=2.6.2
+# ====================================================================
+paddlepaddle-gpu>=2.6.2
+paddleocr>=2.8.1
+opencv-python>=4.9.0
+numpy>=1.26.0
+
+# 数据与文档处理
+pandas>=2.2.0
+openpyxl>=3.1.5
+PyYAML>=6.0.2
+
+# 字符串模糊匹配
+rapidfuzz>=3.9.0
+
+# Web 网页端与终端交互界面
+flask>=3.0.0
+rich>=13.7.0
+
+# 自动化测试
+pytest>=8.0.0

@@ -1,0 +1,256 @@
+{% extends "base.html" %}
+
+{% block title %}文件管理系统 - 身份证识别系统{% endblock %}
+
+{% block content %}
+<div class="files-manager-wrapper">
+    <div class="card">
+        <div class="card-header">
+            <div style="display: flex; align-items: center; gap: 8px;">
+                <h3>项目文件管理中心</h3>
+                <span class="badge badge-info" id="current-folder-badge">待处理输入目录 (input_videos/)</span>
+            </div>
+            <div class="header-actions">
+                <button class="btn btn-outline" onclick="loadDirectoryFiles()">刷新</button>
+                <button class="btn btn-primary" onclick="triggerBatchUpload()">上传文件到此目录</button>
+                <input type="file" id="file-upload-input" multiple style="display: none;" onchange="onUploadFilesSelected(this.files)">
+            </div>
+        </div>
+
+        <div class="card-body">
+            <!-- 文件夹切换标签导航 -->
+            <div style="display: flex; gap: 6px; margin-bottom: 10px; border-bottom: 1px solid var(--border-light); padding-bottom: 8px; flex-wrap: wrap;">
+                <button class="btn btn-filter active" id="tab-input" onclick="switchFolder('input_videos', this)">待处理输入 (input_videos/)</button>
+                <button class="btn btn-filter" id="tab-output" onclick="switchFolder('output_videos', this)">已归档输出 (output_videos/)</button>
+                <button class="btn btn-filter" id="tab-review" onclick="switchFolder('review', this)">待复核暂存 (review/)</button>
+                <button class="btn btn-filter" id="tab-logs" onclick="switchFolder('logs', this)">报表日志 (logs/)</button>
+            </div>
+
+            <!-- 工具栏：搜索 + 快捷排序 + 统计 -->
+            <div class="panel-search-bar mb-3" style="flex-wrap: wrap;">
+                <input type="text" id="file-search-input" placeholder="输入关键字搜索文件名..." oninput="applyFilesView()">
+                <select id="file-sort-select" class="select-field" style="width: auto; min-width: 170px;" onchange="onSortSelectChange(this.value)">
+                    <option value="name:asc">文件名 A → Z (自然序)</option>
+                    <option value="name:desc">文件名 Z → A (自然序)</option>
+                    <option value="modified_time:desc">修改时间 新 → 旧</option>
+                    <option value="modified_time:asc">修改时间 旧 → 新</option>
+                    <option value="size_bytes:desc">文件大小 大 → 小</option>
+                    <option value="size_bytes:asc">文件大小 小 → 大</option>
+                    <option value="extension:asc">文件格式 A → Z</option>
+                </select>
+                <span class="badge badge-info" id="files-summary-badge">共 0 个文件</span>
+                <span class="text-muted mono-text" style="font-size: 11px;" id="folder-path-display">-</span>
+            </div>
+
+            <!-- 文件表格 -->
+            <div class="table-container">
+                <table class="data-table">
+                    <thead>
+                        <tr>
+                            <th width="45">#</th>
+                            <th class="sortable-th" onclick="toggleFileSort('name')">文件名 <span class="sort-ind" id="fsort-name">▲</span></th>
+                            <th width="95" class="sortable-th" onclick="toggleFileSort('extension')">文件格式 <span class="sort-ind" id="fsort-extension"></span></th>
+                            <th width="110" class="sortable-th" onclick="toggleFileSort('size_bytes')">文件大小 <span class="sort-ind" id="fsort-size_bytes"></span></th>
+                            <th width="160" class="sortable-th" onclick="toggleFileSort('modified_time')">修改时间 <span class="sort-ind" id="fsort-modified_time"></span></th>
+                            <th width="130">操作</th>
+                        </tr>
+                    </thead>
+                    <tbody id="files-table-body">
+                        <tr><td colspan="6" class="text-center text-muted">正在载入目录文件...</td></tr>
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+let currentDirName = "input_videos";
+let dirFiles = [];
+let filteredFiles = [];
+let fileSortKey = "name";
+let fileSortAsc = true;
+
+document.addEventListener("DOMContentLoaded", () => {
+    loadDirectoryFiles();
+});
+
+function switchFolder(folderName, btn) {
+    currentDirName = folderName;
+    document.querySelectorAll("#tab-input, #tab-output, #tab-review, #tab-logs")
+        .forEach(b => b.classList.remove("active"));
+    btn.classList.add("active");
+
+    const badge = document.getElementById("current-folder-badge");
+    const labels = {
+        "input_videos": "待处理输入目录 (input_videos/)",
+        "output_videos": "已归档输出目录 (output_videos/)",
+        "review": "待复核暂存目录 (review/)",
+        "logs": "报表日志目录 (logs/)"
+    };
+    badge.innerText = labels[folderName] || folderName;
+    loadDirectoryFiles();
+}
+
+function loadDirectoryFiles() {
+    const tbody = document.getElementById("files-table-body");
+    tbody.innerHTML = '<tr><td colspan="6" class="text-center text-muted">正在载入目录文件...</td></tr>';
+
+    fetch(`/api/files/list?folder=${currentDirName}`)
+    .then(r => r.json())
+    .then(data => {
+        if (data.success) {
+            dirFiles = data.files || [];
+            document.getElementById("folder-path-display").innerText = data.folder_path;
+            applyFilesView();
+        } else {
+            showToast(data.error || "获取文件列表失败", "error");
+        }
+    })
+    .catch(e => showToast("加载异常: " + e, "error"));
+}
+
+function onSortSelectChange(val) {
+    const [key, dir] = val.split(":");
+    fileSortKey = key;
+    fileSortAsc = (dir === "asc");
+    updateFileSortIndicators();
+    applyFilesView();
+}
+
+function toggleFileSort(key) {
+    if (fileSortKey === key) {
+        fileSortAsc = !fileSortAsc;
+    } else {
+        fileSortKey = key;
+        fileSortAsc = (key === "name" || key === "extension");
+    }
+    const sel = document.getElementById("file-sort-select");
+    const optVal = `${fileSortKey}:${fileSortAsc ? "asc" : "desc"}`;
+    if ([...sel.options].some(o => o.value === optVal)) {
+        sel.value = optVal;
+    }
+    updateFileSortIndicators();
+    applyFilesView();
+}
+
+function updateFileSortIndicators() {
+    document.querySelectorAll("[id^='fsort-']").forEach(el => el.innerText = "");
+    const ind = document.getElementById("fsort-" + fileSortKey);
+    if (ind) ind.innerText = fileSortAsc ? "▲" : "▼";
+}
+
+function formatTotalSize(bytes) {
+    if (bytes < 1024) return bytes + " B";
+    if (bytes < 1024 * 1024) return (bytes / 1024).toFixed(1) + " KB";
+    if (bytes < 1024 * 1024 * 1024) return (bytes / (1024 * 1024)).toFixed(2) + " MB";
+    return (bytes / (1024 * 1024 * 1024)).toFixed(2) + " GB";
+}
+
+function applyFilesView() {
+    const query = (document.getElementById("file-search-input").value || "").trim().toLowerCase();
+    filteredFiles = dirFiles.filter(f => !query || f.name.toLowerCase().includes(query));
+
+    filteredFiles.sort((a, b) => {
+        let cmp = 0;
+        if (fileSortKey === "size_bytes") {
+            cmp = (a.size_bytes || 0) - (b.size_bytes || 0);
+        } else if (fileSortKey === "modified_time") {
+            cmp = String(a.modified_time || "").localeCompare(String(b.modified_time || ""));
+        } else {
+            cmp = String(a[fileSortKey] || "").localeCompare(
+                String(b[fileSortKey] || ""),
+                "zh-CN",
+                { numeric: true, sensitivity: "base" }
+            );
+        }
+        return fileSortAsc ? cmp : -cmp;
+    });
+
+    const totalBytes = filteredFiles.reduce((acc, f) => acc + (f.size_bytes || 0), 0);
+    document.getElementById("files-summary-badge").innerText =
+        `共 ${filteredFiles.length} 个文件 · ${formatTotalSize(totalBytes)}`;
+    renderFilesTable();
+}
+
+function renderFilesTable() {
+    const tbody = document.getElementById("files-table-body");
+    if (filteredFiles.length === 0) {
+        tbody.innerHTML = '<tr><td colspan="6" class="text-center text-muted">该目录下暂无符合条件的文件</td></tr>';
+        return;
+    }
+
+    tbody.innerHTML = filteredFiles.map((f, idx) => `
+        <tr>
+            <td class="mono-text text-muted">${idx + 1}</td>
+            <td>
+                <span class="file-cell" title="${escapeHtml(f.name)}">
+                    <span class="bold-text">${escapeHtml(f.name)}</span>
+                </span>
+            </td>
+            <td><span class="mono-text">${escapeHtml(f.extension)}</span></td>
+            <td><span class="mono-text">${escapeHtml(f.size_human)}</span></td>
+            <td><span class="mono-text text-muted">${escapeHtml(f.modified_time)}</span></td>
+            <td>
+                <div style="display: flex; gap: 6px;">
+                    <a href="/api/media/stream?path=${encodeURIComponent(f.path)}" target="_blank" class="btn btn-sm btn-outline" title="查看/下载">打开</a>
+                    <button class="btn btn-sm btn-outline text-danger" onclick="deleteFile('${encodeURIComponent(f.path)}', '${escapeHtml(f.name)}')" title="删除文件">删除</button>
+                </div>
+            </td>
+        </tr>
+    `).join("");
+}
+
+function triggerBatchUpload() {
+    document.getElementById("file-upload-input").click();
+}
+
+function onUploadFilesSelected(files) {
+    if (!files || files.length === 0) return;
+    const formData = new FormData();
+    for (let i = 0; i < files.length; i++) {
+        formData.append("files", files[i]);
+    }
+    formData.append("folder", currentDirName);
+
+    showToast(`正在向 ${currentDirName}/ 上传 ${files.length} 个文件...`, "info");
+    fetch("/api/files/upload", {
+        method: "POST",
+        body: formData
+    })
+    .then(r => r.json())
+    .then(data => {
+        if (data.success) {
+            showToast(`成功上传 ${data.uploaded_count} 个文件！`, "success");
+            loadDirectoryFiles();
+        } else {
+            showToast("上传失败: " + data.error, "error");
+        }
+    })
+    .catch(e => showToast("上传异常: " + e, "error"));
+}
+
+function deleteFile(encodedPath, fileName) {
+    if (!confirm(`确定要彻底删除文件 "${fileName}" 吗？此操作不可逆！`)) {
+        return;
+    }
+    fetch("/api/files/delete", {
+        method: "POST",
+        headers: {"Content-Type": "application/json"},
+        body: JSON.stringify({path: decodeURIComponent(encodedPath)})
+    })
+    .then(r => r.json())
+    .then(data => {
+        if (data.success) {
+            showToast(`已删除文件: ${fileName}`, "success");
+            loadDirectoryFiles();
+        } else {
+            showToast("删除失败: " + data.error, "error");
+        }
+    })
+    .catch(e => showToast("删除异常: " + e, "error"));
+}
+</script>
+{% endblock %}

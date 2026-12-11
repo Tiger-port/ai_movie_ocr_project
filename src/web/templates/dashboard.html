@@ -1,0 +1,360 @@
+{% extends "base.html" %}
+
+{% block title %}仪表盘与批处理中心 - 身份证识别系统{% endblock %}
+
+{% block content %}
+<div class="dashboard-wrapper">
+    <!-- 统计卡片区 -->
+    <div class="stats-grid">
+        <div class="stat-card stat-total">
+            <div class="stat-icon"><i class="fa-solid fa-photo-film"></i></div>
+            <div class="stat-info">
+                <span class="stat-value" id="val-total">{{ pending_count }}</span>
+                <span class="stat-label">未处理媒体文件 (待识别)</span>
+            </div>
+        </div>
+        <div class="stat-card stat-success">
+            <div class="stat-icon"><i class="fa-solid fa-circle-check"></i></div>
+            <div class="stat-info">
+                <span class="stat-value" id="val-success">{{ summary.SUCCESS }}</span>
+                <span class="stat-label">已成功识别并重命名</span>
+            </div>
+        </div>
+        <div class="stat-card stat-review">
+            <div class="stat-icon"><i class="fa-solid fa-triangle-exclamation"></i></div>
+            <div class="stat-info">
+                <span class="stat-value" id="val-review">{{ summary.REVIEW }}</span>
+                <span class="stat-label">待人工核验复核</span>
+            </div>
+        </div>
+        <div class="stat-card stat-roster">
+            <div class="stat-icon"><i class="fa-solid fa-users"></i></div>
+            <div class="stat-info">
+                <span class="stat-value" id="val-roster">{{ roster_count }}</span>
+                <span class="stat-label">Excel 名单录入人数</span>
+            </div>
+        </div>
+    </div>
+
+    <!-- 媒体导入与格式转换工具区 -->
+    <div class="card import-tools-card">
+        <div class="card-header">
+            <h3><i class="fa-solid fa-file-import"></i> 待处理媒体导入与格式转换</h3>
+            <span class="badge badge-info"><i class="fa-solid fa-folder"></i> 目标目录: input_videos/</span>
+        </div>
+        <div class="card-body">
+            <!-- 文件与文件夹拖拽上传区 -->
+            <div class="import-dropzone" id="media-dropzone" onclick="triggerFileSelect()">
+                <i class="fa-solid fa-cloud-arrow-up dropzone-icon"></i>
+                <div class="dropzone-title">点击或拖拽媒体文件 / 文件夹至此处直接导入</div>
+                <div class="dropzone-desc">支持格式: .MOV, .mp4, .avi, .png, .jpg, .jpeg, .webp 等 (自动存入当前项目待处理区)</div>
+                <input type="file" id="media-file-input" multiple style="display: none;" onchange="handleFilesSelected(this.files)">
+                <input type="file" id="media-folder-input" webkitdirectory directory multiple style="display: none;" onchange="handleFilesSelected(this.files)">
+            </div>
+
+            <!-- 本地路径导入与格式转换操作条 -->
+            <div class="import-actions-bar">
+                <div style="display: flex; gap: 8px;">
+                    <button class="btn btn-sm btn-outline" onclick="triggerFileSelect()">
+                        <i class="fa-solid fa-file"></i> 导入文件...
+                    </button>
+                    <button class="btn btn-sm btn-outline" onclick="triggerFolderSelect()">
+                        <i class="fa-solid fa-folder-open"></i> 导入整个文件夹...
+                    </button>
+                </div>
+
+                <div class="local-import-input-group">
+                    <input type="text" id="local-path-input" class="input-field" placeholder="输入电脑本地文件或文件夹绝对路径...">
+                    <button class="btn btn-secondary" onclick="importFromLocalPath()">
+                        <i class="fa-solid fa-download"></i> 从本地路径载入
+                    </button>
+                </div>
+
+                <div class="conversion-btn-group">
+                    <button class="btn btn-outline" onclick="convertAllImagesToJpg()" title="将待处理区内 PNG/BMP/WebP 等统一转为通用标准 JPG">
+                        <i class="fa-solid fa-image text-yellow"></i> 图片转 JPG
+                    </button>
+                    <button class="btn btn-outline" onclick="convertAllVideosToMp4()" title="将待处理区内 MOV/HEVC 等统一转码为全兼容 MP4">
+                        <i class="fa-solid fa-video text-cyan"></i> 视频转 MP4
+                    </button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- 批处理控制面板 -->
+    <div class="card batch-card">
+        <div class="card-header">
+            <h3><i class="fa-solid fa-play-circle"></i> 任务批处理控制</h3>
+            <div class="header-badges">
+                <span class="badge badge-info">GPU 加速: {{ '开启' if config.ocr.use_gpu else '关闭' }}</span>
+                <span class="badge badge-mode"><i class="fa-solid fa-shield-halved"></i> 模式: {{ '复制(保留原片)' if config.output.copy_mode else '移动' }}</span>
+            </div>
+        </div>
+        <div class="card-body">
+            <div class="batch-controls">
+                <div class="control-left">
+                    <button id="btn-start-batch" class="btn btn-primary btn-lg" onclick="startBatchProcessing()">
+                        <i class="fa-solid fa-rocket"></i> 开始批量识别与重命名
+                    </button>
+                    <button id="btn-stop-batch" class="btn btn-danger btn-lg" onclick="stopBatchProcessing()" disabled>
+                        <i class="fa-solid fa-stop"></i> 停止
+                    </button>
+                    <label class="checkbox-label">
+                        <input type="checkbox" id="chk-resume" checked>
+                        <span>开启断点续跑 (跳过此前已成功项)</span>
+                    </label>
+                </div>
+                <div class="control-right">
+                    <a href="/review" class="btn btn-outline">
+                        <i class="fa-solid fa-columns"></i> 前往分屏复核工作台 &rarr;
+                    </a>
+                </div>
+            </div>
+
+            <!-- 实时进度条 -->
+            <div class="progress-section" id="progress-section" style="display: none;">
+                <div class="progress-info">
+                    <span id="progress-status-text">正在准备处理...</span>
+                    <span id="progress-percent-text">0%</span>
+                </div>
+                <div class="progress-track">
+                    <div class="progress-bar" id="progress-bar" style="width: 0%;"></div>
+                </div>
+                <div class="progress-sub-info">
+                    <span id="progress-current-file">当前文件: -</span>
+                    <span id="progress-counts">成功: 0 | 待复核: 0 | 失败: 0</span>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- 实时处理日志流 -->
+    <div class="card log-card">
+        <div class="card-header">
+            <h3><i class="fa-solid fa-terminal"></i> 运行实时监控日志</h3>
+            <button class="btn btn-sm btn-outline" onclick="clearLogs()"><i class="fa-solid fa-trash-can"></i> 清空日志</button>
+        </div>
+        <div class="card-body">
+            <div class="log-console" id="log-console">
+                <div class="log-line text-muted">[系统准备就绪] 请点击上方“开始批量识别与重命名”按钮启动批处理。</div>
+            </div>
+        </div>
+    </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+let batchTimer = null;
+
+function startBatchProcessing() {
+    const resume = document.getElementById("chk-resume").checked;
+    fetch("/api/batch/start", {
+        method: "POST",
+        headers: {"Content-Type": "application/json"},
+        body: JSON.stringify({resume: resume})
+    })
+    .then(r => r.json())
+    .then(data => {
+        if (data.success) {
+            showToast("批处理任务已成功启动！", "success");
+            document.getElementById("btn-start-batch").disabled = true;
+            document.getElementById("btn-stop-batch").disabled = false;
+            document.getElementById("progress-section").style.display = "block";
+            startStatusPolling();
+        } else {
+            showToast(data.error || "启动失败", "error");
+        }
+    })
+    .catch(err => showToast("请求异常: " + err, "error"));
+}
+
+function stopBatchProcessing() {
+    fetch("/api/batch/stop", {method: "POST"})
+    .then(r => r.json())
+    .then(() => {
+        showToast("已发送终止请求", "info");
+    });
+}
+
+function startStatusPolling() {
+    if (batchTimer) clearInterval(batchTimer);
+    batchTimer = setInterval(() => {
+        fetch("/api/batch/status")
+        .then(r => r.json())
+        .then(st => {
+            const total = st.total || 1;
+            const progress = st.progress || 0;
+            const pct = Math.min(100, Math.round((progress / total) * 100));
+
+            document.getElementById("progress-bar").style.width = pct + "%";
+            document.getElementById("progress-percent-text").innerText = pct + "%";
+            document.getElementById("progress-status-text").innerText = st.running ? "正在批处理中..." : "任务空闲";
+            document.getElementById("progress-current-file").innerText = "当前文件: " + (st.current_file || "无");
+            document.getElementById("progress-counts").innerText = 
+                `成功: ${st.success_count} | 待复核: ${st.review_count} | 失败: ${st.failed_count}`;
+
+            // 更新日志
+            if (st.logs && st.logs.length > 0) {
+                const consoleDiv = document.getElementById("log-console");
+                consoleDiv.innerHTML = st.logs.map(l => `<div class="log-line">${escapeHtml(l)}</div>`).join("");
+                consoleDiv.scrollTop = consoleDiv.scrollHeight;
+            }
+
+            if (!st.running) {
+                if (batchTimer) {
+                    clearInterval(batchTimer);
+                    batchTimer = null;
+                }
+                document.getElementById("progress-status-text").innerText = "批处理已结束";
+                document.getElementById("btn-start-batch").disabled = false;
+                document.getElementById("btn-stop-batch").disabled = true;
+                showToast(`批处理结束：成功 ${st.success_count}，待复核 ${st.review_count}，失败 ${st.failed_count}`, "info");
+            }
+        });
+    }, 1200);
+}
+
+function clearLogs() {
+    document.getElementById("log-console").innerHTML = '<div class="log-line text-muted">[已清空]</div>';
+}
+
+function triggerFileSelect() {
+    document.getElementById("media-file-input").click();
+}
+
+function triggerFolderSelect() {
+    document.getElementById("media-folder-input").click();
+}
+
+function handleFilesSelected(files) {
+    if (!files || files.length === 0) return;
+    
+    const formData = new FormData();
+    for (let i = 0; i < files.length; i++) {
+        formData.append("files", files[i]);
+    }
+
+    showToast(`正在上传 ${files.length} 个媒体文件，请稍候...`, "info");
+    fetch("/api/media/import-files", {
+        method: "POST",
+        body: formData
+    })
+    .then(r => r.json())
+    .then(data => {
+        if (data.success) {
+            showToast(`成功导入 ${data.imported_count} 个媒体文件！`, "success");
+            setTimeout(() => location.reload(), 1000);
+        } else {
+            showToast("导入失败: " + (data.error || "未知错误"), "error");
+        }
+    })
+    .catch(e => showToast("导入异常: " + e, "error"));
+}
+
+function importFromLocalPath() {
+    const p = document.getElementById("local-path-input").value.trim();
+    if (!p) {
+        showToast("请输入本地文件或文件夹绝对路径", "error");
+        return;
+    }
+
+    showToast("正在从本地扫描并导入文件...", "info");
+    fetch("/api/media/import-local-path", {
+        method: "POST",
+        headers: {"Content-Type": "application/json"},
+        body: JSON.stringify({path: p})
+    })
+    .then(r => r.json())
+    .then(data => {
+        if (data.success) {
+            showToast(`成功从本地导入 ${data.imported_count} 个媒体文件！`, "success");
+            setTimeout(() => location.reload(), 1000);
+        } else {
+            showToast("导入失败: " + (data.error || "路径不存在或无支持文件"), "error");
+        }
+    })
+    .catch(e => showToast("导入异常: " + e, "error"));
+}
+
+function convertAllImagesToJpg() {
+    if (!confirm("确定要将待处理输入目录(input_videos/)中的所有 PNG/BMP/WebP 图片转换为标准 JPG 格式吗？\n注意：转换成功后将删除原格式图片文件。")) {
+        return;
+    }
+
+    showToast("正在执行图像格式转换 (转成标准 JPG)...", "info");
+    fetch("/api/media/convert", {
+        method: "POST",
+        headers: {"Content-Type": "application/json"},
+        body: JSON.stringify({target_type: "image", to_format: "jpg"})
+    })
+    .then(r => r.json())
+    .then(data => {
+        if (data.success) {
+            showToast(`图像格式转换完成！成功转换 ${data.converted_count} 个文件`, "success");
+            setTimeout(() => location.reload(), 1200);
+        } else {
+            showToast("转换失败: " + (data.error || "未知错误"), "error");
+        }
+    })
+    .catch(e => showToast("转换异常: " + e, "error"));
+}
+
+function convertAllVideosToMp4() {
+    if (!confirm("确定要将待处理输入目录(input_videos/)中的所有 MOV/特殊视频转码为标准 MP4 格式吗？\n转为 MP4 格式后可在所有浏览器中顺畅无阻播放！")) {
+        return;
+    }
+
+    showToast("正在后台转码视频为标准 MP4 格式，请稍候...", "info");
+    fetch("/api/media/convert", {
+        method: "POST",
+        headers: {"Content-Type": "application/json"},
+        body: JSON.stringify({target_type: "video", to_format: "mp4"})
+    })
+    .then(r => r.json())
+    .then(data => {
+        if (data.success) {
+            showToast(`视频转码完成！成功转码 ${data.converted_count} 个文件`, "success");
+            setTimeout(() => location.reload(), 1200);
+        } else {
+            showToast("转码失败: " + (data.error || "未知错误"), "error");
+        }
+    })
+    .catch(e => showToast("转码异常: " + e, "error"));
+}
+
+// 页面加载后探测一次运行状态与拖拽绑定
+document.addEventListener("DOMContentLoaded", () => {
+    fetch("/api/batch/status")
+    .then(r => r.json())
+    .then(st => {
+        if (st.running) {
+            document.getElementById("btn-start-batch").disabled = true;
+            document.getElementById("btn-stop-batch").disabled = false;
+            document.getElementById("progress-section").style.display = "block";
+            startStatusPolling();
+        }
+    });
+
+    const dropzone = document.getElementById("media-dropzone");
+    if (dropzone) {
+        dropzone.addEventListener("dragover", (e) => {
+            e.preventDefault();
+            dropzone.classList.add("dragover");
+        });
+        dropzone.addEventListener("dragleave", () => {
+            dropzone.classList.remove("dragover");
+        });
+        dropzone.addEventListener("drop", (e) => {
+            e.preventDefault();
+            dropzone.classList.remove("dragover");
+            if (e.dataTransfer && e.dataTransfer.files) {
+                handleFilesSelected(e.dataTransfer.files);
+            }
+        });
+    }
+});
+</script>
+{% endblock %}
+

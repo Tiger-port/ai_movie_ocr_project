@@ -1,0 +1,102 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>{% block title %}身份证识别与重命名管理工具{% endblock %}</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
+</head>
+<body>
+    <div class="pma-shell">
+        <!-- 左侧经典树状导航栏 (phpMyAdmin 风格) -->
+        <aside class="pma-sidebar">
+            <div class="pma-brand">
+                <div class="brand-title">ID-OCR</div>
+                <div class="brand-sub">离线批量重命名工具</div>
+            </div>
+
+            <div class="pma-nav-section">功能导航</div>
+            <nav class="pma-nav">
+                <a href="/" class="nav-item {% if active_page == 'dashboard' %}active{% endif %}">仪表盘与批处理</a>
+                <a href="/review" class="nav-item {% if active_page == 'review' %}active{% endif %}">分屏复核工作台</a>
+                <a href="/roster" class="nav-item {% if active_page == 'roster' %}active{% endif %}">Excel 名单管理</a>
+                <a href="/evidence" class="nav-item {% if active_page == 'evidence' %}active{% endif %}">存证编号识别</a>
+                <a href="/results" class="nav-item {% if active_page == 'results' %}active{% endif %}">结果报表与日志</a>
+                <a href="/files" class="nav-item {% if active_page == 'files' %}active{% endif %}">文件管理系统</a>
+                <a href="/settings" class="nav-item {% if active_page == 'settings' %}active{% endif %}">模板与系统设置</a>
+            </nav>
+
+            <div class="pma-sidebar-footer">
+                <div>运行模式: 本地离线</div>
+            </div>
+        </aside>
+
+        <!-- 右侧工作区 -->
+        <div class="pma-workspace">
+            <!-- 顶部工具条 -->
+            <header class="pma-topbar">
+                <div class="topbar-breadcrumb">
+                    <span class="crumb-root">本地服务</span>
+                    <span class="crumb-sep">&raquo;</span>
+                    <span class="crumb-current">
+                        {% if active_page == 'dashboard' %}仪表盘与批处理
+                        {% elif active_page == 'review' %}分屏复核工作台
+                        {% elif active_page == 'roster' %}Excel 名单管理
+                        {% elif active_page == 'evidence' %}存证编号识别
+                        {% elif active_page == 'results' %}结果报表与日志
+                        {% elif active_page == 'files' %}文件管理系统
+                        {% elif active_page == 'settings' %}模板与系统设置
+                        {% else %}工作区{% endif %}
+                    </span>
+                </div>
+
+                <div class="nav-project">
+                    <span class="proj-label">当前项目:</span>
+                    <select id="project-switcher" onchange="switchProject(this.value)">
+                        {% if projects %}
+                            {% for p in projects %}
+                                <option value="{{ p.name }}" {% if project and project.name == p.name %}selected{% endif %}>
+                                    {{ p.name }} ({{ p.video_count }}文件 / {{ p.excel_records_count }}人)
+                                </option>
+                            {% endfor %}
+                        {% else %}
+                            <option value="">默认根目录</option>
+                        {% endif %}
+                    </select>
+                    <button class="btn btn-sm btn-outline" onclick="openNewProjectModal()" title="创建新批次项目">新建项目</button>
+                </div>
+            </header>
+
+            <!-- 主体内容 -->
+            <main class="main-container">
+                {% block content %}{% endblock %}
+            </main>
+        </div>
+    </div>
+
+    <!-- 全局新建项目模态框 -->
+    <div id="modal-new-project" class="modal">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h3>新建批处理项目</h3>
+                <span class="close-btn" onclick="closeNewProjectModal()">&times;</span>
+            </div>
+            <div class="modal-body">
+                <label for="new-proj-name">项目名称 (例如 20260917 或 batch_1):</label>
+                <input type="text" id="new-proj-name" placeholder="留空则以当前时间戳自动命名" class="input-field">
+                <p class="hint-text">将在 project/ 下自动创建该项目独立的输入、输出、复核与名单目录。</p>
+            </div>
+            <div class="modal-footer">
+                <button class="btn btn-secondary" onclick="closeNewProjectModal()">取消</button>
+                <button class="btn btn-primary" onclick="submitCreateProject()">确定创建</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- 全局提示框 Toast -->
+    <div id="toast-container" class="toast-container"></div>
+
+    <script src="{{ url_for('static', filename='js/app.js') }}"></script>
+    {% block scripts %}{% endblock %}
+</body>
+</html>

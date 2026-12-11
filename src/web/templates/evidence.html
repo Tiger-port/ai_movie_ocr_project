@@ -1,0 +1,211 @@
+{% extends "base.html" %}
+
+{% block title %}存证编号识别 - 身份证识别系统{% endblock %}
+
+{% block content %}
+<div class="roster-page-wrapper">
+    <div class="card">
+        <div class="card-header">
+            <h3><i class="fa-solid fa-shield-halved"></i> 存证编号批量识别（从输出目录）</h3>
+            <div class="header-actions">
+                <button class="btn btn-primary" id="btn-scan" onclick="scanAndRecognize(false)">
+                    <i class="fa-solid fa-magnifying-glass"></i> 扫描识别（跳过已缓存）
+                </button>
+                <button class="btn btn-outline" id="btn-rescan" onclick="scanAndRecognize(true)" title="清空缓存重新识别所有照片">
+                    <i class="fa-solid fa-rotate"></i> 强制重扫
+                </button>
+            </div>
+        </div>
+
+        <div class="card-body">
+            <div class="panel-search-bar mb-3" style="flex-wrap: wrap; gap: 12px;">
+                <span class="badge badge-info" id="evidence-dir-badge">扫描输出目录照片</span>
+                <span class="badge badge-success" id="evidence-match-badge" style="display:none;"></span>
+                <span class="badge badge-secondary" id="evidence-cache-badge" style="display:none;"></span>
+            </div>
+
+            <div class="table-container">
+                <table class="data-table">
+                    <thead>
+                        <tr>
+                            <th width="50">#</th>
+                            <th width="200">已重命名文件</th>
+                            <th width="100">姓名</th>
+                            <th width="220">存证编号</th>
+                            <th width="160">存证时间</th>
+                            <th width="220">学校/单位</th>
+                            <th width="80">来源</th>
+                            <th width="100">状态</th>
+                        </tr>
+                    </thead>
+                    <tbody id="evidence-table-body">
+                        <tr><td colspan="8" class="text-center text-muted">点击"扫描识别"按钮，自动从输出目录读取照片进行OCR识别...</td></tr>
+                    </tbody>
+                </table>
+            </div>
+
+            <div class="mt-3" style="display:flex;gap:16px;align-items:center;flex-wrap:wrap;">
+                <button class="btn btn-success" id="btn-fill-excel" onclick="fillToExcel()" disabled>
+                    <i class="fa-solid fa-file-import"></i> 写入Excel
+                </button>
+
+                <label style="display:flex;align-items:center;gap:6px;font-size:0.85rem;">
+                    <input type="checkbox" id="opt-compare"> 对比准确表（用App每日表校准时间/单位）
+                </label>
+
+                <label style="display:flex;align-items:center;gap:6px;font-size:0.85rem;">
+                    缩略图：
+                    <select id="opt-thumb" style="padding:2px 6px;font-size:0.85rem;">
+                        <option value="none">不嵌图</option>
+                        <option value="ref">准确表内嵌图</option>
+                        <option value="output">输出文件夹原图</option>
+                    </select>
+                </label>
+
+                <span class="text-muted" style="font-size:0.8rem;">识别完成后，选好选项再写入</span>
+            </div>
+        </div>
+    </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+let evidenceResults = [];
+
+document.addEventListener("DOMContentLoaded", () => {
+    quickScan();
+});
+
+function quickScan() {
+    fetch("/api/evidence/scan")
+    .then(r => r.json())
+    .then(data => {
+        if (data.success) {
+            document.getElementById("evidence-dir-badge").innerText =
+                `输出目录: ${data.total} 张照片`;
+        }
+    });
+}
+
+function scanAndRecognize(force) {
+    const btn = document.getElementById("btn-scan");
+    btn.disabled = true;
+    btn.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> 识别中...';
+    document.getElementById("evidence-table-body").innerHTML =
+        '<tr><td colspan="8" class="text-center text-muted"><i class="fa-solid fa-spinner fa-spin"></i> 正在OCR识别存证编号/时间/单位...</td></tr>';
+
+    fetch("/api/evidence/recognize", {
+        method: "POST",
+        headers: {"Content-Type": "application/json"},
+        body: JSON.stringify({force: force})
+    })
+    .then(r => r.json())
+    .then(data => {
+        btn.disabled = false;
+        btn.innerHTML = '<i class="fa-solid fa-magnifying-glass"></i> 扫描识别（跳过已缓存）';
+        if (!data.success) {
+            showToast(data.error || "识别失败", "error");
+            document.getElementById("evidence-table-body").innerHTML =
+                `<tr><td colspan="8" class="text-center text-danger">${escapeHtml(data.error || "识别失败")}</td></tr>`;
+            return;
+        }
+        evidenceResults = data.results || [];
+        renderEvidenceTable(evidenceResults);
+        const matched = data.matched_count || 0;
+        document.getElementById("evidence-match-badge").style.display = "inline-block";
+        document.getElementById("evidence-match-badge").innerText = `已匹配 ${matched}/${data.total} 人`;
+        document.getElementById("evidence-cache-badge").style.display = "inline-block";
+        document.getElementById("evidence-cache-badge").innerText =
+            `缓存 ${data.cached_count || 0} / 新OCR ${data.ocr_count || 0}`;
+        document.getElementById("btn-fill-excel").disabled = matched === 0;
+        showToast(`识别完成: ${data.total} 张，匹配 ${matched} 人`, "success");
+    })
+    .catch(err => {
+        btn.disabled = false;
+        btn.innerHTML = '<i class="fa-solid fa-magnifying-glass"></i> 扫描识别（跳过已缓存）';
+        showToast("识别请求失败: " + err, "error");
+    });
+}
+
+function renderEvidenceTable(results) {
+    const tbody = document.getElementById("evidence-table-body");
+    if (!results.length) {
+        tbody.innerHTML = '<tr><td colspan="8" class="text-center text-muted">无识别结果</td></tr>';
+        return;
+    }
+
+    tbody.innerHTML = results.map((r, i) => {
+        const hasCode = r.evidence_code ? true : false;
+        const matched = r.matched_name ? true : false;
+        const statusBadge = r.error
+            ? `<span class="badge badge-danger">${escapeHtml(r.error)}</span>`
+            : matched && hasCode
+                ? `<span class="badge badge-success">✓ 可写入</span>`
+                : matched
+                    ? `<span class="badge badge-warning">无编号</span>`
+                    : hasCode
+                        ? `<span class="badge badge-warning">未匹配</span>`
+                        : `<span class="badge badge-danger">无编号</span>`;
+
+        const srcBadge = r.cached
+            ? '<span class="badge badge-secondary">缓存</span>'
+            : '<span class="badge badge-info">新OCR</span>';
+
+        return `
+        <tr>
+            <td class="bold-text">${i + 1}</td>
+            <td class="text-muted" style="font-size:0.8rem;word-break:break-all;">${escapeHtml(r.filename)}</td>
+            <td class="bold-text text-cyan">${escapeHtml(r.matched_name || "-")}</td>
+            <td class="mono-text" style="font-size:0.75rem;word-break:break-all;">${escapeHtml(r.evidence_code || "-")}</td>
+            <td class="text-muted" style="font-size:0.8rem;">${escapeHtml(r.evidence_time || "-")}</td>
+            <td class="text-muted" style="font-size:0.75rem;word-break:break-all;">${escapeHtml(r.location || "-")}</td>
+            <td>${srcBadge}</td>
+            <td>${statusBadge}</td>
+        </tr>`;
+    }).join("");
+}
+
+function fillToExcel() {
+    const items = evidenceResults.filter(r => r.evidence_code && r.matched_name);
+    if (!items.length) {
+        showToast("没有可写入的有效结果", "warning");
+        return;
+    }
+
+    const compare = document.getElementById("opt-compare").checked;
+    const thumbSource = document.getElementById("opt-thumb").value;
+    const thumbText = {none: "不嵌图", ref: "准确表内嵌图", output: "输出文件夹原图"}[thumbSource];
+    const msg = `将写入 ${items.length} 条：\n`
+        + `· 时间/单位来源: ${compare ? "对比准确表" : "OCR结果"}\n`
+        + `· 缩略图: ${thumbText}\n确认？`;
+    if (!confirm(msg)) return;
+
+    const btn = document.getElementById("btn-fill-excel");
+    btn.disabled = true;
+    btn.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> 写入中...';
+
+    fetch("/api/evidence/import_reference", {
+        method: "POST",
+        headers: {"Content-Type": "application/json"},
+        body: JSON.stringify({items: items, compare: compare, thumb_source: thumbSource})
+    })
+    .then(r => r.json())
+    .then(data => {
+        btn.disabled = false;
+        btn.innerHTML = '<i class="fa-solid fa-file-import"></i> 写入Excel';
+        if (data.success) {
+            const resumedMsg = data.resumed ? `，断点跳过 ${data.resumed} 条` : "";
+            showToast(`完成！写入 ${data.written} 条，嵌入缩略图 ${data.thumbnails} 张${resumedMsg}`, "success");
+        } else {
+            showToast(data.error || "写入失败", "error");
+        }
+    })
+    .catch(err => {
+        btn.disabled = false;
+        btn.innerHTML = '<i class="fa-solid fa-file-import"></i> 写入Excel';
+        showToast("请求失败: " + err, "error");
+    });
+}
+</script>
+{% endblock %}

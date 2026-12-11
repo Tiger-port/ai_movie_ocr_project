@@ -1,0 +1,141 @@
+{% extends "base.html" %}
+
+{% block title %}模板与系统设置 - 身份证识别系统{% endblock %}
+
+{% block content %}
+<div class="settings-page-wrapper">
+    <div class="card max-w-800">
+        <div class="card-header">
+            <h3>重命名模板与识别参数设置</h3>
+        </div>
+        <div class="card-body">
+            <form id="settings-form" onsubmit="saveSettings(event)">
+                <div class="setting-section">
+                    <h4 class="section-title">重命名输出模板规则</h4>
+
+                    <div class="form-group mb-3">
+                        <label>文件名模板 (支持占位符: {index}, {name}, {id_tail}):</label>
+                        <input type="text" id="cfg-template" class="input-field" value="{{ config.output.filename_template }}" oninput="updateTemplatePreview()">
+                        <p class="hint-text">
+                            实时预览示例: <code id="template-live-preview" class="preview-target-highlight">001张三002X.mp4</code>
+                        </p>
+                    </div>
+
+                    <div class="form-row mb-3">
+                        <div class="form-col">
+                            <label>序号位数补零 (0 或 original 表示保持原样):</label>
+                            <input type="text" id="cfg-index-digits" class="input-field" value="{{ config.output.index_digits }}" oninput="updateTemplatePreview()">
+                            <p class="hint-text">例如填 <code>3</code> 则序号 <code>1</code> 会被格式化为 <code>001</code></p>
+                        </div>
+                        <div class="form-col">
+                            <label>身份证截取尾数位数 (0 表示不截取):</label>
+                            <input type="number" id="cfg-id-tail" class="input-field" min="0" max="18" value="{{ config.output.id_tail_digits }}" oninput="updateTemplatePreview()">
+                            <p class="hint-text">默认取后 4 位，如需全部则填 18，无需则填 0</p>
+                        </div>
+                    </div>
+
+                    <div class="form-group mb-3">
+                        <label class="checkbox-label">
+                            <input type="checkbox" id="cfg-copy-mode" {% if config.output.copy_mode %}checked{% endif %}>
+                            <span>安全复制模式 (保留 input_videos/ 原视频/原照片文件不被删除)</span>
+                        </label>
+                    </div>
+                </div>
+
+                <div class="setting-section mt-4">
+                    <h4 class="section-title">硬件加速与服务选项</h4>
+
+                    <div class="form-group mb-3">
+                        <label class="checkbox-label">
+                            <input type="checkbox" id="cfg-use-gpu" {% if config.ocr.use_gpu %}checked{% endif %}>
+                            <span>启用 GPU 加速（支持 CUDA 显卡，可大幅缩短批量识别耗时）</span>
+                        </label>
+                    </div>
+
+                    <div class="form-group mb-3" style="max-width: 320px;">
+                        <label>Web 服务空闲自动退出时间 (分钟，0 表示不自动退出):</label>
+                        <input type="number" id="cfg-idle-minutes" class="input-field" min="0" max="1440" value="30">
+                        <p class="hint-text">无操作超过该时间且无批处理运行时，自动关闭后台进程释放内存。</p>
+                    </div>
+                </div>
+
+                <div class="form-actions mt-4">
+                    <button type="submit" class="btn btn-primary btn-lg">
+                        保存所有设置并生效
+                    </button>
+                </div>
+            </form>
+        </div>
+    </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+document.addEventListener("DOMContentLoaded", () => {
+    updateTemplatePreview();
+    fetch("/api/system/idle")
+        .then(r => r.json())
+        .then(d => {
+            if (typeof d.shutdown_threshold_minutes === "number") {
+                document.getElementById("cfg-idle-minutes").value = d.shutdown_threshold_minutes;
+            }
+        })
+        .catch(() => {});
+});
+
+function updateTemplatePreview() {
+    const tpl = (document.getElementById("cfg-template").value || "{index}{name}{id_tail}").trim();
+    const rawDigits = (document.getElementById("cfg-index-digits").value || "").trim();
+    const tailParsed = parseInt(document.getElementById("cfg-id-tail").value, 10);
+    const tailDigits = Number.isNaN(tailParsed) ? 4 : Math.max(0, Math.min(18, tailParsed));
+
+    let sampleIndex = "1";
+    const digitsNum = parseInt(rawDigits, 10);
+    if (rawDigits.toLowerCase() !== "original" && !Number.isNaN(digitsNum) && digitsNum > 0) {
+        sampleIndex = sampleIndex.padStart(digitsNum, "0");
+    }
+    const sampleId = "11010119900307002X";
+    const sampleTail = tailDigits > 0 ? sampleId.slice(-tailDigits) : "";
+    const preview = tpl
+        .replace(/\{index\}/g, sampleIndex)
+        .replace(/\{name\}/g, "张三")
+        .replace(/\{id_tail\}/g, sampleTail);
+    document.getElementById("template-live-preview").innerText = (preview || "未命名") + ".mp4";
+}
+
+function saveSettings(e) {
+    e.preventDefault();
+    const tailParsed = parseInt(document.getElementById("cfg-id-tail").value, 10);
+    const idleParsed = parseInt(document.getElementById("cfg-idle-minutes").value, 10);
+    const payload = {
+        template: document.getElementById("cfg-template").value.trim(),
+        index_digits: document.getElementById("cfg-index-digits").value.trim(),
+        id_tail_digits: Number.isNaN(tailParsed) ? 4 : Math.max(0, Math.min(18, tailParsed)),
+        copy_mode: document.getElementById("cfg-copy-mode").checked,
+        use_gpu: document.getElementById("cfg-use-gpu").checked,
+    };
+
+    Promise.all([
+        fetch("/api/config", {
+            method: "POST",
+            headers: {"Content-Type": "application/json"},
+            body: JSON.stringify(payload)
+        }).then(r => r.json()),
+        fetch("/api/system/idle-config", {
+            method: "POST",
+            headers: {"Content-Type": "application/json"},
+            body: JSON.stringify({minutes: Number.isNaN(idleParsed) ? 30 : Math.max(0, idleParsed)})
+        }).then(r => r.json())
+    ])
+    .then(([cfgRes, idleRes]) => {
+        if (cfgRes.success && idleRes.success) {
+            showToast("系统设置与重命名规则已成功保存！", "success");
+        } else {
+            showToast(cfgRes.error || idleRes.error || "保存失败", "error");
+        }
+    })
+    .catch(err => showToast("保存异常: " + err, "error"));
+}
+</script>
+{% endblock %}

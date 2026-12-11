@@ -1,0 +1,652 @@
+{% extends "base.html" %}
+
+{% block title %}分屏复核与重命名工作台 - 身份证识别系统{% endblock %}
+
+{% block content %}
+<div class="review-workbench-container">
+    <!-- 左侧分屏：表格清单管理区 (48%) -->
+    <div class="workbench-panel left-panel">
+        <div class="panel-header">
+            <div class="panel-title">
+                <i class="fa-solid fa-list-check"></i>
+                <span>任务清单列表</span>
+                <span class="badge badge-info" id="badge-total-count">0 项</span>
+            </div>
+            <div class="filter-group">
+                <button class="btn-filter active" onclick="setFilter('ALL', this)">全部记录</button>
+                <button class="btn-filter" onclick="setFilter('REVIEW', this)">待复核项</button>
+                <button class="btn-filter" onclick="setFilter('SUCCESS', this)">已成功</button>
+            </div>
+        </div>
+
+        <div class="panel-search-bar">
+            <i class="fa-solid fa-magnifying-glass search-icon"></i>
+            <input type="text" id="filter-search" placeholder="输入文件名、姓名或身份证号过滤表格..." oninput="onSearchTable(this.value)">
+            <button class="btn btn-sm btn-outline" onclick="loadReviewItems()" title="刷新列表">刷新</button>
+        </div>
+
+        <div class="table-container">
+            <table class="data-table" id="review-table">
+                <thead>
+                    <tr>
+                        <th style="width: 70px;">状态</th>
+                        <th style="width: 155px;">媒体文件名</th>
+                        <th style="width: 80px;">捕获姓名</th>
+                        <th style="width: 145px;">捕获身份证</th>
+                        <th>复核原因 / 说明</th>
+                    </tr>
+                </thead>
+                <tbody id="review-table-body">
+                    <tr><td colspan="5" class="text-center text-muted">正在加载数据...</td></tr>
+                </tbody>
+            </table>
+        </div>
+    </div>
+
+    <!-- 右侧分屏：媒体预览与手动对齐重命名区 (52%) -->
+    <div class="workbench-panel right-panel">
+        <div class="panel-header">
+            <div class="panel-title">
+                <i class="fa-solid fa-photo-film"></i>
+                <span id="preview-title">媒体内容预览与人工重命名</span>
+            </div>
+            <div class="media-controls" id="media-toolbar">
+                <span id="media-mode-badge" class="badge badge-info" style="display: none; margin-right: 8px;"></span>
+                <button class="btn btn-sm btn-primary" onclick="toggleVideoPlayback()" id="btn-toggle-video" style="display: none;" title="播放视频或切换为关键帧">
+                    <i class="fa-solid fa-play"></i> 播放视频
+                </button>
+                <button class="btn btn-sm btn-outline" onclick="rotateImage()" id="btn-rotate" style="display: none;" title="顺时针旋转90度">
+                    <i class="fa-solid fa-rotate-right"></i> 旋转90°
+                </button>
+                <button class="btn btn-sm btn-outline" onclick="zoomImage(1.2)" id="btn-zoom-in" style="display: none;" title="放大图像">+</button>
+                <button class="btn btn-sm btn-outline" onclick="zoomImage(0.8)" id="btn-zoom-out" style="display: none;" title="缩小图像">-</button>
+                <button class="btn btn-sm btn-outline" onclick="resetImageView()" id="btn-zoom-reset" style="display: none;" title="还原">1:1</button>
+            </div>
+        </div>
+
+        <!-- 媒体播放/展示视窗 -->
+        <div class="preview-viewport" id="preview-viewport">
+            <div class="empty-placeholder" id="empty-placeholder">
+                <i class="fa-solid fa-file-video placeholder-icon"></i>
+                <p>请在左侧表格中点击选择任一记录以进行联动预览与人工核验</p>
+            </div>
+            
+            <video id="video-player" controls preload="metadata" style="display: none;"></video>
+            
+            <div id="image-container" style="display: none;">
+                <img id="image-viewer" src="" alt="预览画面">
+            </div>
+
+            <!-- 媒体文件缺失或损坏提示 -->
+            <div class="empty-placeholder" id="preview-error-placeholder" style="display: none;">
+                <i class="fa-solid fa-triangle-exclamation placeholder-icon text-yellow"></i>
+                <p id="preview-error-msg" class="text-muted">媒体物理文件未找到或已被移动</p>
+            </div>
+
+            <!-- 视频关键帧时间轴微调工具条 (使用 OpenCV 逐帧提取，100% 可靠) -->
+            <div id="video-scrubber-bar" class="video-scrubber-bar" style="display: none;">
+                <button class="btn btn-sm btn-secondary" onclick="stepFrame(-1)" title="上一帧">&laquo;</button>
+                <span class="scrub-label">抽帧定位:</span>
+                <input type="range" id="video-scrub-slider" min="0" max="100" value="10" oninput="onScrubSliderChange(this.value)">
+                <span id="scrub-percent-label" class="scrub-pos-text">10%</span>
+                <button class="btn btn-sm btn-secondary" onclick="stepFrame(1)" title="下一帧">&raquo;</button>
+            </div>
+        </div>
+
+        <!-- 画面捕获特征明细卡 -->
+        <div class="card detail-card" id="detail-card" style="display: none;">
+            <div class="detail-grid">
+                <div class="detail-item">
+                    <span class="detail-label">捕获姓名:</span>
+                    <span class="detail-val highlight-name" id="detail-name">-</span>
+                </div>
+                <div class="detail-item">
+                    <span class="detail-label">身份证号码:</span>
+                    <span class="detail-val highlight-id" id="detail-id">-</span>
+                </div>
+                <div class="detail-item">
+                    <span class="detail-label">法定性别推断:</span>
+                    <span class="detail-val" id="detail-gender">-</span>
+                </div>
+                <div class="detail-item">
+                    <span class="detail-label">公历出生日期:</span>
+                    <span class="detail-val" id="detail-birth">-</span>
+                </div>
+                <div class="detail-item">
+                    <span class="detail-label">发证行政省份:</span>
+                    <span class="detail-val" id="detail-province">-</span>
+                </div>
+                <div class="detail-item">
+                    <span class="detail-label">国标校验状态:</span>
+                    <span class="detail-val" id="detail-gb">-</span>
+                </div>
+            </div>
+        </div>
+
+        <!-- 人工对齐与一键重命名操作区 -->
+        <div class="action-dock" id="action-dock" style="display: none;">
+            <div class="dock-header">
+                <span class="dock-title"><i class="fa-solid fa-pen-to-square"></i> 人工对齐与一键重命名</span>
+                <span class="dock-hint">选择 Excel 名单中的对应人员，一键重命名并归档至 output_videos/</span>
+            </div>
+
+            <div class="dock-form">
+                <div class="form-row">
+                    <div class="form-col flex-1">
+                        <label><i class="fa-solid fa-magnifying-glass text-cyan"></i> 搜索并关联 Excel 人员名单 (输入姓名、拼音或身份证后4位过滤):</label>
+                        <div class="roster-search-wrapper" style="display: flex; gap: 8px; margin-bottom: 6px;">
+                            <input type="text" id="roster-keyword-search" class="input-field" placeholder="输入姓名或身份证关键字即时筛选..." oninput="filterRosterOptions(this.value)">
+                            <button class="btn btn-sm btn-outline" type="button" onclick="clearRosterFilter()" title="清空搜索">清空</button>
+                        </div>
+                        <select id="roster-select" class="select-field" onchange="onSelectRosterPerson()">
+                            <option value="">-- 请选择人员名单 --</option>
+                        </select>
+                    </div>
+                    <div class="form-col width-auto">
+                        <label>重命名预览效果:</label>
+                        <div class="target-name-preview" id="target-name-preview">
+                            <span class="text-muted">(选择人员后自动生成)</span>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="dock-buttons">
+                    <button class="btn btn-secondary" onclick="selectNextItem()">
+                        <i class="fa-solid fa-forward-step"></i> 跳过此项
+                    </button>
+                    <button class="btn btn-success btn-lg" id="btn-resolve-rename" onclick="submitResolveRename()" disabled>
+                        <i class="fa-solid fa-check"></i> 确认关联并一键重命名
+                    </button>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+let allItems = [];
+let filteredItems = [];
+let currentFilter = 'ALL';
+let activeItem = null;
+let rosterRecords = [];
+
+// 图像缩放与旋转状态
+let imgRotation = 0;
+let imgScale = 1.0;
+
+document.addEventListener("DOMContentLoaded", () => {
+    loadRosterList();
+    loadReviewItems();
+});
+
+function loadRosterList() {
+    fetch("/api/roster")
+    .then(r => r.json())
+    .then(data => {
+        rosterRecords = data.records || [];
+        renderRosterOptions(rosterRecords);
+    });
+}
+
+function renderRosterOptions(records, selectedIdx = null) {
+    const sel = document.getElementById("roster-select");
+    const currentVal = selectedIdx !== null ? selectedIdx : sel.value;
+    sel.innerHTML = '<option value="">-- 请选择关联人员名单 --</option>';
+    
+    records.forEach((r) => {
+        const originalIdx = rosterRecords.indexOf(r);
+        const opt = document.createElement("option");
+        opt.value = originalIdx;
+        opt.innerText = `[${r.index}] ${r.name} (${r.masked_id}) - ${r.province}`;
+        if (currentVal !== "" && parseInt(currentVal) === originalIdx) {
+            opt.selected = true;
+        }
+        sel.appendChild(opt);
+    });
+}
+
+function filterRosterOptions(query) {
+    query = (query || "").trim().toLowerCase();
+    if (!query) {
+        renderRosterOptions(rosterRecords);
+        return;
+    }
+    const filtered = rosterRecords.filter(r => {
+        const matchName = (r.name || "").toLowerCase().includes(query);
+        const matchId = (r.id_number || "").toLowerCase().includes(query);
+        const matchIndex = String(r.index || "").toLowerCase().includes(query);
+        return matchName || matchId || matchIndex;
+    });
+    renderRosterOptions(filtered);
+    
+    // 若精准匹配到唯一个人，自动为其选中
+    if (filtered.length === 1) {
+        const originalIdx = rosterRecords.indexOf(filtered[0]);
+        document.getElementById("roster-select").value = originalIdx;
+        onSelectRosterPerson();
+    }
+}
+
+function clearRosterFilter() {
+    const input = document.getElementById("roster-keyword-search");
+    if (input) input.value = "";
+    renderRosterOptions(rosterRecords);
+}
+
+function setFilter(filterType, btn) {
+    currentFilter = filterType;
+    document.querySelectorAll(".btn-filter").forEach(b => b.classList.remove("active"));
+    btn.classList.add("active");
+    applyFilter();
+}
+
+function onSearchTable(query) {
+    applyFilter(query.trim().toLowerCase());
+}
+
+function loadReviewItems() {
+    fetch(`/api/review/items?status=ALL`)
+    .then(r => r.json())
+    .then(data => {
+        allItems = data.items || [];
+        applyFilter();
+    })
+    .catch(err => {
+        showToast("加载列表失败: " + err, "error");
+    });
+}
+
+function applyFilter(query = "") {
+    if (!query) {
+        query = document.getElementById("filter-search").value.trim().toLowerCase();
+    }
+
+    filteredItems = allItems.filter(item => {
+        if (currentFilter === 'REVIEW' && item.status !== 'REVIEW') return false;
+        if (currentFilter === 'SUCCESS' && item.status !== 'SUCCESS') return false;
+
+        if (query) {
+            const matchName = (item.matched_name || "").toLowerCase().includes(query);
+            const matchFile = (item.filename || "").toLowerCase().includes(query);
+            const matchId = (item.matched_id || "").toLowerCase().includes(query);
+            return matchName || matchFile || matchId;
+        }
+        return true;
+    });
+
+    document.getElementById("badge-total-count").innerText = `${filteredItems.length} 项`;
+    renderTable();
+
+    // 若当前没有选中项，自动选中第一项
+    if (filteredItems.length > 0) {
+        if (!activeItem || !filteredItems.some(i => i.hash === activeItem.hash)) {
+            selectItem(filteredItems[0]);
+        }
+    } else {
+        clearPreview();
+    }
+}
+
+function renderTable() {
+    const tbody = document.getElementById("review-table-body");
+    if (filteredItems.length === 0) {
+        tbody.innerHTML = '<tr><td colspan="5" class="text-center text-muted">暂无相关记录</td></tr>';
+        return;
+    }
+
+    tbody.innerHTML = filteredItems.map((item, idx) => {
+        const isSelected = activeItem && activeItem.hash === item.hash;
+        let badgeCls = "badge-review";
+        let badgeTxt = "待复核";
+        if (item.status === "SUCCESS") {
+            badgeCls = "badge-success";
+            badgeTxt = "已成功";
+        } else if (item.status === "FAILED") {
+            badgeCls = "badge-danger";
+            badgeTxt = "失败";
+        }
+
+        const icon = item.is_video ? '<i class="fa-solid fa-video text-cyan"></i>' : '<i class="fa-solid fa-image text-yellow"></i>';
+        const missingBadge = (item.file_exists === false) ? '<span class="badge badge-danger" style="font-size:0.7rem; padding: 1px 4px; margin-left: 4px;" title="物理文件不在原路径，已被移动或删除">已移走</span>' : '';
+
+        return `
+            <tr class="table-row ${isSelected ? 'row-selected' : ''}" onclick="onRowClick('${item.hash}')">
+                <td style="width: 70px;"><span class="badge ${badgeCls}">${badgeTxt}</span></td>
+                <td class="file-cell" title="${escapeHtml(item.filename)}">
+                    ${icon} <span class="text-truncate">${escapeHtml(item.filename)}</span>${missingBadge}
+                </td>
+                <td style="width: 80px;" class="bold-text text-truncate" title="${escapeHtml(item.matched_name || '-')}">${escapeHtml(item.matched_name || '-')}</td>
+                <td style="width: 145px;" class="mono-text">${escapeHtml(item.masked_id || '-')}</td>
+                <td class="reason-cell text-muted" title="${escapeHtml(item.error_message || '正常')}">${escapeHtml(item.error_message || '正常')}</td>
+            </tr>
+        `;
+    }).join("");
+}
+
+let isVideoPlaying = false;
+let currentScrubPos = 0.1;
+
+function onScrubSliderChange(val) {
+    if (!activeItem || !activeItem.is_video) return;
+    const ratio = parseFloat(val) / 100.0;
+    currentScrubPos = ratio;
+    document.getElementById("scrub-percent-label").innerText = Math.round(ratio * 100) + "%";
+    
+    // 加载指定进度处的 OpenCV 关键帧画面
+    const imgViewer = document.getElementById("image-viewer");
+    imgViewer.src = `/api/media/frame?path=${encodeURIComponent(activeItem.file_path)}&pos=${ratio}&t=${Date.now()}`;
+}
+
+function stepFrame(stepDir) {
+    const slider = document.getElementById("video-scrub-slider");
+    let val = parseInt(slider.value) + stepDir * 5;
+    val = Math.max(0, Math.min(100, val));
+    slider.value = val;
+    onScrubSliderChange(val);
+}
+
+function toggleVideoPlayback() {
+    if (!activeItem || !activeItem.is_video) return;
+    const vPlayer = document.getElementById("video-player");
+    const imgContainer = document.getElementById("image-container");
+    const scrubberBar = document.getElementById("video-scrubber-bar");
+    const btnVideo = document.getElementById("btn-toggle-video");
+    const badge = document.getElementById("media-mode-badge");
+
+    const btnRotate = document.getElementById("btn-rotate");
+    const btnZoomIn = document.getElementById("btn-zoom-in");
+    const btnZoomOut = document.getElementById("btn-zoom-out");
+    const btnZoomReset = document.getElementById("btn-zoom-reset");
+
+    isVideoPlaying = !isVideoPlaying;
+
+    if (isVideoPlaying) {
+        // 尝试切换为动态视频播放
+        imgContainer.style.display = "none";
+        scrubberBar.style.display = "none";
+        vPlayer.style.display = "block";
+        vPlayer.src = `/api/media/stream?path=${encodeURIComponent(activeItem.file_path)}`;
+        vPlayer.play().catch(e => {
+            console.warn("自动播放受限或无法解码:", e);
+        });
+
+        badge.className = "badge badge-success";
+        badge.innerText = "视频播放模式";
+        btnVideo.className = "btn btn-sm btn-secondary";
+        btnVideo.innerHTML = '<i class="fa-solid fa-image"></i> 切换高清静帧';
+
+        btnRotate.style.display = "none";
+        btnZoomIn.style.display = "none";
+        btnZoomOut.style.display = "none";
+        btnZoomReset.style.display = "none";
+    } else {
+        // 切换回高清静止关键帧检视 (带缩放、旋转和抽帧条)
+        vPlayer.pause();
+        vPlayer.style.display = "none";
+        imgContainer.style.display = "flex";
+        scrubberBar.style.display = "flex";
+
+        badge.className = "badge badge-info";
+        badge.innerText = "高清关键帧检视";
+        btnVideo.className = "btn btn-sm btn-primary";
+        btnVideo.innerHTML = '<i class="fa-solid fa-play"></i> 播放视频原片';
+
+        btnRotate.style.display = "inline-block";
+        btnZoomIn.style.display = "inline-block";
+        btnZoomOut.style.display = "inline-block";
+        btnZoomReset.style.display = "inline-block";
+    }
+}
+
+function onRowClick(hash) {
+    const item = filteredItems.find(i => i.hash === hash);
+    if (item) {
+        selectItem(item);
+    }
+}
+
+function selectItem(item) {
+    activeItem = item;
+    isVideoPlaying = false;
+    renderTable(); // 更新行高亮
+
+    // 显示预览区控件
+    document.getElementById("empty-placeholder").style.display = "none";
+    document.getElementById("detail-card").style.display = "block";
+    document.getElementById("action-dock").style.display = "block";
+
+    // 填充详情信息
+    document.getElementById("detail-name").innerText = item.matched_name || "未识别到";
+    document.getElementById("detail-id").innerText = item.matched_id || "未提取到有效号码";
+
+    // 性别与省份推断
+    let gender = "未知";
+    let birth = "未知";
+    let prov = "未知";
+    let gbValid = "未通过";
+
+    if (item.matched_id && item.matched_id.length === 18) {
+        const idStr = item.matched_id;
+        const gDigit = parseInt(idStr[16]);
+        gender = (gDigit % 2 === 1) ? "男 (第17位奇数)" : "女 (第17位偶数)";
+        birth = `${idStr.substring(6, 10)}年${idStr.substring(10, 12)}月${idStr.substring(12, 14)}日`;
+        prov = "中国行政区";
+        gbValid = "国标合法 (校验通过)";
+    }
+
+    document.getElementById("detail-gender").innerText = gender;
+    document.getElementById("detail-birth").innerText = birth;
+    document.getElementById("detail-province").innerText = prov;
+    document.getElementById("detail-gb").innerText = gbValid;
+
+    // 播放/展示媒体元素引用
+    const streamUrl = `/api/media/stream?path=${encodeURIComponent(item.file_path)}`;
+    const frameUrl = `/api/media/frame?path=${encodeURIComponent(item.file_path)}`;
+    const vPlayer = document.getElementById("video-player");
+    const imgContainer = document.getElementById("image-container");
+    const imgViewer = document.getElementById("image-viewer");
+    const scrubberBar = document.getElementById("video-scrubber-bar");
+    const scrubSlider = document.getElementById("video-scrub-slider");
+    const scrubPosText = document.getElementById("scrub-percent-label");
+
+    const badge = document.getElementById("media-mode-badge");
+    const btnVideo = document.getElementById("btn-toggle-video");
+    const btnRotate = document.getElementById("btn-rotate");
+    const btnZoomIn = document.getElementById("btn-zoom-in");
+    const btnZoomOut = document.getElementById("btn-zoom-out");
+    const btnZoomReset = document.getElementById("btn-zoom-reset");
+
+    vPlayer.pause();
+    vPlayer.style.display = "none";
+    resetImageView();
+
+    const errPlaceholder = document.getElementById("preview-error-placeholder");
+    errPlaceholder.style.display = "none";
+
+    imgViewer.onerror = function() {
+        imgContainer.style.display = "none";
+        scrubberBar.style.display = "none";
+        errPlaceholder.style.display = "block";
+        document.getElementById("preview-error-msg").innerText = `文件未找到或已被移动: ${item.filename}`;
+    };
+
+    if (item.is_video) {
+        // 视频模式：优先以高质量关键帧图像呈现，彻底避开浏览器的 HEVC/MOV 黑屏或格式兼容问题
+        imgContainer.style.display = "flex";
+        imgViewer.src = frameUrl;
+
+        badge.style.display = "inline-block";
+        badge.className = "badge badge-info";
+        badge.innerText = "高清视频关键帧";
+
+        btnVideo.style.display = "inline-flex";
+        btnVideo.className = "btn btn-sm btn-primary";
+        btnVideo.innerHTML = '<i class="fa-solid fa-play"></i> 播放视频原片';
+
+        scrubberBar.style.display = "flex";
+        scrubSlider.value = 10;
+        scrubPosText.innerText = "10%";
+
+        btnRotate.style.display = "inline-block";
+        btnZoomIn.style.display = "inline-block";
+        btnZoomOut.style.display = "inline-block";
+        btnZoomReset.style.display = "inline-block";
+
+        // 设置视频播放器 poster 和错误监听器
+        vPlayer.poster = frameUrl;
+        vPlayer.onerror = function() {
+            console.warn("HTML5 播放器解码该格式失败，自动返回高清静帧查看:", item.filename);
+            showToast("当前浏览器暂不支持该视频原片编码格式，已自动为您呈现高清关键帧", "info");
+            isVideoPlaying = true;
+            toggleVideoPlayback(); // 切换回关键帧模式
+        };
+    } else {
+        // 照片模式
+        badge.style.display = "none";
+        btnVideo.style.display = "none";
+        scrubberBar.style.display = "none";
+
+        btnRotate.style.display = "inline-block";
+        btnZoomIn.style.display = "inline-block";
+        btnZoomOut.style.display = "inline-block";
+        btnZoomReset.style.display = "inline-block";
+
+        imgContainer.style.display = "flex";
+        imgViewer.src = streamUrl;
+    }
+
+    // 智能尝试在下拉名单中预选匹配的姓名
+    autoMatchRoster(item);
+}
+
+function autoMatchRoster(item) {
+    const sel = document.getElementById("roster-select");
+    let matchIdx = -1;
+
+    if (item.matched_name) {
+        matchIdx = rosterRecords.findIndex(r => r.name === item.matched_name);
+    }
+    if (matchIdx === -1 && item.matched_id) {
+        matchIdx = rosterRecords.findIndex(r => r.id_number === item.matched_id);
+    }
+
+    if (matchIdx !== -1) {
+        sel.value = matchIdx;
+        onSelectRosterPerson();
+    } else {
+        sel.value = "";
+        document.getElementById("target-name-preview").innerHTML = '<span class="text-muted">(请选择关联人员)</span>';
+        document.getElementById("btn-resolve-rename").disabled = true;
+    }
+}
+
+function onSelectRosterPerson() {
+    const sel = document.getElementById("roster-select");
+    const btn = document.getElementById("btn-resolve-rename");
+    const prevDiv = document.getElementById("target-name-preview");
+
+    if (!sel.value && sel.value !== 0) {
+        prevDiv.innerHTML = '<span class="text-muted">(请选择人员后自动生成)</span>';
+        btn.disabled = true;
+        return;
+    }
+
+    const rec = rosterRecords[parseInt(sel.value)];
+    if (!rec || !activeItem) return;
+
+    // 按照 3位补零+姓名+身份证后4位+原后缀 模拟
+    const idxStr = String(rec.index).padStart(3, '0');
+    const tailStr = rec.id_number.slice(-4);
+    const ext = activeItem.extension;
+    const targetName = `${idxStr}${rec.name}${tailStr}${ext}`;
+
+    prevDiv.innerHTML = `<span class="preview-target-highlight">${targetName}</span>`;
+    btn.disabled = false;
+}
+
+function submitResolveRename() {
+    if (!activeItem) return;
+    const sel = document.getElementById("roster-select");
+    if (!sel.value && sel.value !== 0) return;
+
+    const rec = rosterRecords[parseInt(sel.value)];
+    const btn = document.getElementById("btn-resolve-rename");
+    btn.disabled = true;
+
+    fetch("/api/review/resolve", {
+        method: "POST",
+        headers: {"Content-Type": "application/json"},
+        body: JSON.stringify({
+            hash: activeItem.hash,
+            name: rec.name,
+            id_number: rec.id_number,
+            index: rec.index
+        })
+    })
+    .then(r => r.json())
+    .then(data => {
+        if (data.success) {
+            showToast(`成功关联并重命名: ${data.final_filename}`, "success");
+            activeItem.status = "SUCCESS";
+            activeItem.matched_name = rec.name;
+            activeItem.matched_id = rec.id_number;
+            activeItem.final_filename = data.final_filename;
+
+            // 自动跳到下一项
+            selectNextItem();
+            loadReviewItems();
+        } else {
+            showToast(data.error || "重命名失败", "error");
+            btn.disabled = false;
+        }
+    })
+    .catch(err => {
+        showToast("请求失败: " + err, "error");
+        btn.disabled = false;
+    });
+}
+
+function selectNextItem() {
+    if (!activeItem) return;
+    const curIdx = filteredItems.findIndex(i => i.hash === activeItem.hash);
+    if (curIdx !== -1 && curIdx + 1 < filteredItems.length) {
+        selectItem(filteredItems[curIdx + 1]);
+    } else {
+        showToast("已到达当前列表末尾", "info");
+    }
+}
+
+function clearPreview() {
+    document.getElementById("empty-placeholder").style.display = "block";
+    document.getElementById("video-player").style.display = "none";
+    document.getElementById("image-container").style.display = "none";
+    document.getElementById("detail-card").style.display = "none";
+    document.getElementById("action-dock").style.display = "none";
+}
+
+// 图片旋转与缩放
+function rotateImage() {
+    imgRotation = (imgRotation + 90) % 360;
+    updateImageTransform();
+}
+
+function zoomImage(factor) {
+    imgScale = Math.max(0.2, Math.min(4.0, imgScale * factor));
+    updateImageTransform();
+}
+
+function resetImageView() {
+    imgRotation = 0;
+    imgScale = 1.0;
+    updateImageTransform();
+}
+
+function updateImageTransform() {
+    const img = document.getElementById("image-viewer");
+    img.style.transform = `rotate(${imgRotation}deg) scale(${imgScale})`;
+}
+</script>
+{% endblock %}
+

@@ -1,0 +1,45 @@
+video:
+  scan_interval: 1.5
+  fine_interval: 0.25
+  fine_window: 1.5
+  blur_threshold: 40.0
+  max_candidate_frames: 6
+ocr:
+  use_gpu: true
+  gpu_id: 0
+  gpu_mem: 1500
+  use_angle_cls: true
+  det_db_thresh: 0.3
+  det_db_box_thresh: 0.5
+  rec_confidence_threshold: 0.6
+identity:
+  strict_mod11: true
+  verify_birth_date: true
+  auto_correct_confusable: true
+  min_name_length: 2
+  max_name_length: 8
+matching:
+  high_threshold: 0.85
+  medium_threshold: 0.65
+  allow_medium_auto: false
+  excel_id_column: 身份证号
+  excel_name_column: 姓名
+  excel_index_column: 序号
+output:
+  copy_mode: true
+  filename_template: '{index}{name}{id_tail}'
+  index_digits: '3'
+  id_tail_digits: 4
+  conflict_suffix_format: ({count})
+privacy:
+  mask_id_in_log: true
+  mask_id_in_csv: true
+database:
+  db_path: project\12\cache\task_cache.db
+paths:
+  input_dir: project\12\input_videos
+  output_dir: project\12\output_videos
+  review_dir: project\12\review
+  data_dir: project\12\data
+  logs_dir: project\12\logs
+  cache_dir: project\12\cache
