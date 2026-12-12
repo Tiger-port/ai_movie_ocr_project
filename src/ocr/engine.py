@@ -85,6 +85,43 @@ class OCREngine:
     _instance: Optional["OCREngine"] = None
     _lock: threading.Lock = threading.Lock()
 
+    def _is_v3(self) -> bool:
+        try:
+            import paddleocr as _pocr
+            ver = str(getattr(_pocr, "__version__", "2.0"))
+            return int(ver.split(".")[0]) >= 3
+        except Exception:
+            return False
+
+    def _create_client(self, use_gpu: bool):
+        """兼容 PaddleOCR 2.x 与 3.x 的客户端构建器"""
+        if self._is_v3():
+            self._v3_mode = True
+            device = f"gpu:{self.gpu_id}" if use_gpu else "cpu"
+            return PaddleOCR(
+                lang="ch",
+                device=device,
+                use_doc_orientation_classify=False,
+                use_doc_unwarping=False,
+                use_textline_orientation=self.use_angle_cls,
+                text_det_thresh=self.det_db_thresh,
+                text_det_box_thresh=self.det_db_box_thresh,
+            )
+
+        self._v3_mode = False
+        kwargs: dict = {
+            "use_gpu": use_gpu,
+            "use_angle_cls": self.use_angle_cls,
+            "det_db_thresh": self.det_db_thresh,
+            "det_db_box_thresh": self.det_db_box_thresh,
+            "lang": "ch",
+            "show_log": False,
+        }
+        if use_gpu:
+            kwargs["gpu_id"] = self.gpu_id
+            kwargs["gpu_mem"] = self.gpu_mem
+        return PaddleOCR(**kwargs)
+
     def __init__(
         self,
         use_gpu: bool = True,
@@ -100,28 +137,14 @@ class OCREngine:
         self.use_angle_cls = use_angle_cls
         self.det_db_thresh = det_db_thresh
         self.det_db_box_thresh = det_db_box_thresh
+        self._v3_mode = False
 
         try:
-            self.ocr_client = PaddleOCR(
-                use_gpu=self.use_gpu,
-                gpu_id=self.gpu_id,
-                gpu_mem=self.gpu_mem,
-                use_angle_cls=self.use_angle_cls,
-                det_db_thresh=self.det_db_thresh,
-                det_db_box_thresh=self.det_db_box_thresh,
-                lang="ch",
-                show_log=False,
-            )
+            self.ocr_client = self._create_client(use_gpu=self.use_gpu)
         except Exception:
             # 若 GPU 初始化异常，安全降级为 CPU 模式
-            self.ocr_client = PaddleOCR(
-                use_gpu=False,
-                use_angle_cls=self.use_angle_cls,
-                det_db_thresh=self.det_db_thresh,
-                det_db_box_thresh=self.det_db_box_thresh,
-                lang="ch",
-                show_log=False,
-            )
+            self.use_gpu = False
+            self.ocr_client = self._create_client(use_gpu=False)
 
     @classmethod
     def get_instance(
@@ -149,42 +172,59 @@ class OCREngine:
             if not self.use_gpu:
                 return
             self.use_gpu = False
-            self.ocr_client = PaddleOCR(
-                use_gpu=False,
-                use_angle_cls=self.use_angle_cls,
-                det_db_thresh=self.det_db_thresh,
-                det_db_box_thresh=self.det_db_box_thresh,
-                lang="ch",
-                show_log=False,
-            )
+            self.ocr_client = self._create_client(use_gpu=False)
 
-    def recognize(self, image: np.ndarray) -> List[OCRItem]:
-        """
-        对图像执行 OCR 识别并返回结构化条目列表
-        """
-        if image is None or image.size == 0:
-            return []
+    def _run_raw_ocr(self, image: np.ndarray) -> Any:
+        if self._v3_mode:
+            if hasattr(self.ocr_client, "predict"):
+                return self.ocr_client.predict(image)
+            return self.ocr_client.ocr(image)
+        return self.ocr_client.ocr(image, cls=self.use_angle_cls)
 
-        try:
-            raw_results = self.ocr_client.ocr(image, cls=self.use_angle_cls)
-        except Exception as e:
-            err_lower = str(e).lower()
-            if self.use_gpu and any(
-                k in err_lower for k in ("cudnn", "cuda", "cublas", "dynamic library", "gpu")
-            ):
-                self._fallback_to_cpu()
-                try:
-                    raw_results = self.ocr_client.ocr(image, cls=self.use_angle_cls)
-                except Exception:
-                    return []
-            else:
-                # 记录异常但避免主进程崩溃
-                return []
-
-        if not raw_results or raw_results[0] is None:
+    def _parse_raw_results(self, raw_results: Any) -> List[OCRItem]:
+        if not raw_results:
             return []
 
         items: List[OCRItem] = []
+
+        # PaddleOCR 3.x 返回 Result 对象列表 (含 rec_texts / rec_scores / rec_polys 或 dt_polys)
+        if self._v3_mode:
+            for page in raw_results:
+                if page is None:
+                    continue
+                res_dict = page.res if hasattr(page, "res") and isinstance(page.res, dict) else (
+                    page if isinstance(page, dict) else {}
+                )
+                texts = res_dict.get("rec_texts") or []
+                scores = res_dict.get("rec_scores") or []
+                polys = res_dict.get("rec_polys") or res_dict.get("dt_polys") or []
+                for idx, text in enumerate(texts):
+                    text_clean = str(text).strip()
+                    if not text_clean:
+                        continue
+                    conf = float(scores[idx]) if idx < len(scores) else 0.0
+                    raw_poly = polys[idx] if idx < len(polys) else [[0, 0], [0, 0], [0, 0], [0, 0]]
+                    pts = np.array(raw_poly, dtype=np.float32)
+                    box = pts.tolist()
+                    min_x, min_y = float(np.min(pts[:, 0])), float(np.min(pts[:, 1]))
+                    max_x, max_y = float(np.max(pts[:, 0])), float(np.max(pts[:, 1]))
+                    items.append(
+                        OCRItem(
+                            box=box,
+                            text=text_clean,
+                            confidence=conf,
+                            center_x=(min_x + max_x) / 2.0,
+                            center_y=(min_y + max_y) / 2.0,
+                            width=max_x - min_x,
+                            height=max_y - min_y,
+                        )
+                    )
+            return items
+
+        # PaddleOCR 2.x 返回 [[ [box, (text, conf)], ... ]]
+        if raw_results[0] is None:
+            return []
+
         for line in raw_results[0]:
             box, (text, conf) = line
             text_clean = str(text).strip()
@@ -194,24 +234,43 @@ class OCREngine:
             pts = np.array(box, dtype=np.float32)
             min_x, min_y = float(np.min(pts[:, 0])), float(np.min(pts[:, 1]))
             max_x, max_y = float(np.max(pts[:, 0])), float(np.max(pts[:, 1]))
-            w = max_x - min_x
-            h = max_y - min_y
-            cx = (min_x + max_x) / 2.0
-            cy = (min_y + max_y) / 2.0
-
             items.append(
                 OCRItem(
                     box=box,
                     text=text_clean,
                     confidence=float(conf),
-                    center_x=cx,
-                    center_y=cy,
-                    width=w,
-                    height=h,
+                    center_x=(min_x + max_x) / 2.0,
+                    center_y=(min_y + max_y) / 2.0,
+                    width=max_x - min_x,
+                    height=max_y - min_y,
                 )
             )
-
         return items
+
+    def recognize(self, image: np.ndarray) -> List[OCRItem]:
+        """
+        对图像执行 OCR 识别并返回结构化条目列表
+        """
+        if image is None or image.size == 0:
+            return []
+
+        try:
+            raw_results = self._run_raw_ocr(image)
+        except Exception as e:
+            err_lower = str(e).lower()
+            if self.use_gpu and any(
+                k in err_lower for k in ("cudnn", "cuda", "cublas", "dynamic library", "gpu")
+            ):
+                self._fallback_to_cpu()
+                try:
+                    raw_results = self._run_raw_ocr(image)
+                except Exception:
+                    return []
+            else:
+                # 记录异常但避免主进程崩溃
+                return []
+
+        return self._parse_raw_results(raw_results)
 
     @staticmethod
     def _upscale_small(image: np.ndarray, min_width: int = 1280) -> np.ndarray:

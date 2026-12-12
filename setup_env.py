@@ -28,7 +28,7 @@ from typing import Any, Dict, List, Optional, Tuple
 # 基础依赖清单: (import名, pip包名, 说明)
 CORE_PACKAGES: List[Tuple[str, str, str]] = [
     ("paddle", "paddlepaddle-gpu / paddlepaddle", "深度学习推理框架"),
-    ("paddleocr", "paddleocr>=2.8.1", "OCR 文本检测与识别引擎"),
+    ("paddleocr", "paddleocr>=2.8.1,<3.0.0", "OCR 文本检测与识别引擎"),
     ("cv2", "opencv-python>=4.9.0", "视频解码与图像处理"),
     ("numpy", "numpy>=1.26.0", "数值与矩阵运算"),
     ("pandas", "pandas>=2.2.0", "Excel/CSV 数据处理"),
@@ -41,7 +41,7 @@ CORE_PACKAGES: List[Tuple[str, str, str]] = [
 ]
 
 COMMON_PIP_PACKAGES: List[str] = [
-    "paddleocr>=2.8.1",
+    "paddleocr>=2.8.1,<3.0.0",
     "opencv-python>=4.9.0",
     "numpy>=1.26.0",
     "pandas>=2.2.0",
