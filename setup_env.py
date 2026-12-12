@@ -53,11 +53,11 @@ COMMON_PIP_PACKAGES: List[str] = [
     "pytest>=8.0.0",
 ]
 
-# pip 版 CUDA 11.8 运行时动态库 (无需手动下载数 GB 的完整 CUDA Toolkit)
+# pip 版 CUDA 11.8 + cuDNN 8 运行时动态库 (PaddlePaddle 2.6.2 严格依赖 cudnn64_8.dll，不可装 cuDNN 9)
 CUDA11_PIP_RUNTIME: List[str] = [
     "nvidia-cuda-runtime-cu11",
     "nvidia-cublas-cu11",
-    "nvidia-cudnn-cu11",
+    "nvidia-cudnn-cu11>=8.9.0,<9.0.0",
 ]
 
 TSINGHUA_PYPI = "https://pypi.tuna.tsinghua.edu.cn/simple"
@@ -160,8 +160,15 @@ def detect_cuda_runtime_libs() -> Dict[str, Any]:
             seen.add(key)
 
             files = [f.name.lower() for f in c.iterdir() if f.is_file()]
-            matched_cudnn = any("cudnn" in fn and (fn.endswith(".dll") or ".so" in fn) for fn in files)
-            matched_cublas = any("cublas" in fn and (fn.endswith(".dll") or ".so" in fn) for fn in files)
+            if sys.platform == "win32":
+                # PaddlePaddle 2.6.x 严格依赖 cudnn64_8.dll (cuDNN 9 的 cudnn64_9.dll 不可用)
+                matched_cudnn = "cudnn64_8.dll" in files
+                matched_cublas = any(fn.startswith("cublas64_11") and fn.endswith(".dll") for fn in files) or any(
+                    "cublas64_" in fn and fn.endswith(".dll") for fn in files
+                )
+            else:
+                matched_cudnn = any("libcudnn.so.8" in fn for fn in files)
+                matched_cublas = any("libcublas.so" in fn for fn in files)
             if matched_cudnn or matched_cublas:
                 found_dirs.append(key)
                 has_cudnn = has_cudnn or matched_cudnn
@@ -265,12 +272,25 @@ def collect_env_report() -> Dict[str, Any]:
         )
     if missing:
         suggestions.append(f"缺少 {len(missing)} 项依赖，可执行: python setup_env.py --install")
+    # 检测 PaddlePaddle 2.x 与 PaddleOCR 3.x 不兼容组合
+    pocr_pkg = next((p for p in packages if p["module"] == "paddleocr"), None)
+    if (
+        paddle_rt.get("version")
+        and pocr_pkg
+        and pocr_pkg.get("version")
+        and str(paddle_rt["version"]).startswith("2.")
+        and str(pocr_pkg["version"]).startswith("3.")
+    ):
+        suggestions.append(
+            f"版本不兼容：检测到 PaddlePaddle {paddle_rt['version']} 与 PaddleOCR {pocr_pkg['version']} 混装，"
+            "请执行: pip install \"paddleocr>=2.8.1,<3.0.0\" 降级至 2.x 稳定版。"
+        )
     if gpu["available"] and paddle_rt["installed"] and not paddle_rt["compiled_with_cuda"]:
         suggestions.append("检测到 NVIDIA 显卡，但当前安装的是 CPU 版 Paddle，可执行: python setup_env.py --install --mode gpu")
     if gpu["available"] and paddle_rt["compiled_with_cuda"] and not cuda_libs["has_cudnn"]:
         suggestions.append(
-            "未检测到 cuDNN 动态库 (cudnn64_8.dll / libcudnn.so)，GPU 推理时会自动降级至 CPU；"
-            "可执行: python setup_env.py --install --mode gpu 自动补全 pip 版 CUDA/cuDNN 运行库。"
+            "未检测到 cuDNN 8 动态库 (cudnn64_8.dll / libcudnn.so.8；cuDNN 9 不兼容 Paddle 2.6)，GPU 推理会自动降级至 CPU；"
+            "请执行: pip install \"nvidia-cudnn-cu11>=8.9.0,<9.0.0\" 或运行 python setup_env.py --interactive 选择 [4]。"
         )
 
     return {
