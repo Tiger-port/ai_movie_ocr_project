@@ -1,45 +1,57 @@
+# ====================================================================
+# 视频/照片身份证智能识别与按 Excel 自动重命名工具 - 全局配置文件
+# ====================================================================
+
 video:
-  scan_interval: 1.5
-  fine_interval: 0.25
-  fine_window: 1.5
-  blur_threshold: 40.0
-  max_candidate_frames: 6
+  scan_interval: 1.5          # 粗筛抽帧间隔（秒）
+  fine_interval: 0.25         # 命中后细筛间隔（秒）
+  fine_window: 1.5            # 细筛时间窗口（秒）
+  blur_threshold: 40.0        # Laplacian 模糊度阈值（低于该值判定为模糊）
+  max_candidate_frames: 6     # 每个视频最多保留的候选清晰帧数
+
 ocr:
-  use_gpu: true
-  gpu_id: 0
-  gpu_mem: 1500
-  use_angle_cls: true
-  det_db_thresh: 0.3
-  det_db_box_thresh: 0.5
-  rec_confidence_threshold: 0.6
+  use_gpu: true               # 是否启用 GPU 加速（无 GPU 环境将自动降级 CPU）
+  gpu_id: 0                   # 使用的 GPU 设备编号
+  gpu_mem: 1500               # 初始显存分配上限（MB），按显卡显存大小调整
+  use_angle_cls: true         # 是否开启文本方向分类器（支持倒置/侧拍校正）
+  det_db_thresh: 0.3          # 文本检测二值化阈值
+  det_db_box_thresh: 0.5      # 文本框置信度阈值
+  rec_confidence_threshold: 0.60  # 单条文本识别置信度阈值
+
 identity:
-  strict_mod11: true
-  verify_birth_date: true
-  auto_correct_confusable: true
-  min_name_length: 2
-  max_name_length: 8
+  strict_mod11: true          # 严格校验 GB 11643-1999 MOD 11-2 校验码
+  verify_birth_date: true     # 校验 18 位身份证中的出生日期合法性
+  auto_correct_confusable: true   # 自动纠正 OCR 形近字（0/O, 1/I, 8/B, X/K 等）
+  min_name_length: 2          # 姓名最小长度
+  max_name_length: 8          # 姓名最大长度
+
 matching:
-  high_threshold: 0.85
-  medium_threshold: 0.65
-  allow_medium_auto: false
-  excel_id_column: 身份证号
-  excel_name_column: 姓名
-  excel_index_column: 序号
+  safety_level: "balanced"    # 匹配安全度: strict(严格) | balanced(标准) | relaxed(宽松:身份证对上直过)
+  high_threshold: 0.85        # 高置信度自动重命名阈值
+  medium_threshold: 0.65      # 中置信度阈值
+  allow_medium_auto: false    # 是否允许中置信度直接自动通过（默认送人工复核）
+  excel_id_column: "身份证号"
+  excel_name_column: "姓名"
+  excel_index_column: "序号"
+
 output:
-  copy_mode: true
-  filename_template: '{index}{name}{id_tail}'
-  index_digits: '3'
-  id_tail_digits: 4
-  conflict_suffix_format: ({count})
+  copy_mode: true             # true=安全复制模式，false=移动剪切模式
+  filename_template: "{index}{name}{id_tail}"  # 输出文件名模板
+  index_digits: 3             # 序号补零位数（整数如 3/4，或 "original" 保留原格式）
+  id_tail_digits: 4           # 截取身份证末尾位数（用于 {id_tail}）
+  conflict_suffix_format: "({count})"  # 重名递增后缀格式
+
 privacy:
-  mask_id_in_log: true
-  mask_id_in_csv: true
+  mask_id_in_log: true        # 日志中对身份证号脱敏
+  mask_id_in_csv: true        # results.csv 中对身份证号脱敏
+
 database:
-  db_path: project\12\cache\task_cache.db
+  db_path: "cache/task_cache.db"
+
 paths:
-  input_dir: project\12\input_videos
-  output_dir: project\12\output_videos
-  review_dir: project\12\review
-  data_dir: project\12\data
-  logs_dir: project\12\logs
-  cache_dir: project\12\cache
+  input_dir: "input_videos"
+  output_dir: "output_videos"
+  review_dir: "review"
+  data_dir: "data"
+  logs_dir: "logs"
+  cache_dir: "cache"

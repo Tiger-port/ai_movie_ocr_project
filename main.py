@@ -84,6 +84,12 @@ def parse_args():
         help="开启移动模式 (默认处于安全的复制模式，不改变原文件)",
     )
     parser.add_argument(
+        "--safety-level",
+        choices=["strict", "balanced", "relaxed"],
+        default=None,
+        help="匹配安全度: strict(严格) / balanced(标准) / relaxed(宽松:身份证对上直接过)",
+    )
+    parser.add_argument(
         "--web",
         action="store_true",
         help="启动本地 Web 网页版服务 (独立多页面与分屏复核)",
@@ -152,6 +158,8 @@ def main():
         cfg.output.id_tail_digits = args.id_tail_digits
     if args.move:
         cfg.output.copy_mode = False
+    if args.safety_level:
+        cfg.matching.safety_level = args.safety_level
 
     # 2. 如果是 --review 查询复核任务
     if args.review:

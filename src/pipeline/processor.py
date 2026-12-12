@@ -54,6 +54,7 @@ class BatchVideoProcessor:
             high_threshold=config.matching.high_threshold,
             medium_threshold=config.matching.medium_threshold,
             allow_medium_auto=config.matching.allow_medium_auto,
+            safety_level=config.matching.safety_level,
         )
 
         # 数据库与缓存

@@ -128,6 +128,7 @@ def api_get_config():
         "id_tail_digits": cfg.output.id_tail_digits,
         "copy_mode": cfg.output.copy_mode,
         "use_gpu": cfg.ocr.use_gpu,
+        "safety_level": cfg.matching.safety_level,
         "scan_interval": cfg.video.scan_interval,
         "fine_interval": cfg.video.fine_interval,
         "paths": {
@@ -154,6 +155,8 @@ def api_update_config():
         cfg.output.copy_mode = bool(data["copy_mode"])
     if "use_gpu" in data:
         cfg.ocr.use_gpu = bool(data["use_gpu"])
+    if "safety_level" in data and data["safety_level"] in ("strict", "balanced", "relaxed"):
+        cfg.matching.safety_level = data["safety_level"]
 
     try:
         with open(state.cfg_file, "w", encoding="utf-8") as f:
@@ -189,3 +192,15 @@ def api_system_idle_config():
             "message": f"空闲关机时间已更新为 {state.idle_shutdown_minutes} 分钟 (0=禁用)",
         })
     return jsonify({"success": False, "error": "缺少 minutes 参数"}), 400
+
+
+@results_system_bp.route("/api/system/env", methods=["GET"])
+def api_system_env():
+    """运行环境、NVIDIA GPU/CUDA 与核心依赖实时体检"""
+    try:
+        import setup_env
+
+        report = setup_env.collect_env_report()
+        return jsonify({"success": True, "report": report})
+    except Exception as e:
+        return jsonify({"success": False, "error": str(e)}), 500

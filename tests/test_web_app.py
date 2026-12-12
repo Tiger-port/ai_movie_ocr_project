@@ -102,10 +102,24 @@ def test_api_endpoints(client):
     data_cfg = r_cfg.get_json()
     assert "template" in data_cfg
 
-    # 更新配置 (验证 AppConfig.to_dict 持久化)
-    r_upd = client.post("/api/config", json={"template": "{index}-{name}", "id_tail_digits": 6})
+    # 更新配置 (验证 AppConfig.to_dict 与 safety_level 持久化)
+    r_upd = client.post(
+        "/api/config",
+        json={"template": "{index}-{name}", "id_tail_digits": 6, "safety_level": "relaxed"},
+    )
     assert r_upd.status_code == 200
     assert r_upd.get_json()["success"] is True
+
+    r_cfg2 = client.get("/api/config")
+    assert r_cfg2.get_json()["safety_level"] == "relaxed"
+
+    # 环境与依赖体检接口
+    r_env = client.get("/api/system/env")
+    assert r_env.status_code == 200
+    env_data = r_env.get_json()
+    assert env_data["success"] is True
+    assert "packages" in env_data["report"]
+    assert "gpu" in env_data["report"]
 
 
 def test_media_stream_and_frame_endpoints(client):

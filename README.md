@@ -45,9 +45,12 @@
 
 ```text
 ai_movie_ocr_project/
-├── main.py                         # 统一 CLI 入口（支持 --web / --tui / --project 等）
+├── main.py                         # 统一 CLI 入口（支持 --web / --tui / --project / --safety-level 等）
 ├── app.py                          # Rich 交互式终端 (TUI) 入口
 ├── web_main.py                     # Flask 本地 Web 网页版入口
+├── setup_env.py                    # 跨平台环境/GPU/CUDA 体检与一键安装脚本（纯标准库）
+├── install.bat / install.sh        # Windows / Linux 一键建环境与安装脚本
+├── start_web.bat                   # Windows 双击启动 Web 工作台脚本
 ├── config.yaml                     # 全局默认配置文件
 ├── requirements.txt                # Python 依赖清单
 ├── LICENSE                         # MIT 开源协议
@@ -80,25 +83,28 @@ ai_movie_ocr_project/
 
 ## 快速开始
 
-### 1. 环境安装
+### 1. 一键环境检测与安装（推荐）
 
-推荐使用 Python 3.10 ~ 3.12 虚拟环境：
+本项目内置零依赖的环境体检与 CUDA/依赖一键安装脚本（支持自动探测 NVIDIA 显卡，无需手动下载十几 GB 的完整 CUDA Toolkit，自动安装 pip 版 CUDA/cuDNN 运行时库）：
+
+- **Windows 用户**：直接双击运行 `install.bat`（自动创建 `.venv` 并进入安装菜单），安装后双击 `start_web.bat` 即可启动。
+- **Linux / macOS 用户**：运行 `bash install.sh`。
+- **命令行方式**：
 
 ```bash
-git clone <你的仓库地址>
-cd ai_movie_ocr_project
+# 仅执行环境体检（检测 Python、显卡、CUDA/cuDNN 与全部依赖）
+python setup_env.py --check
 
-python -m venv .venv
-# Windows PowerShell:
-.venv\Scripts\Activate.ps1
-# Linux / macOS:
-# source .venv/bin/activate
+# 自动探测显卡并一键安装（有 NVIDIA 显卡自动装 GPU+CUDA 版，否则装 CPU 版）
+python setup_env.py --install
 
-pip install -r requirements.txt
+# 强制指定 GPU 或 CPU 模式（默认使用清华 PyPI 镜像，加 --no-mirror 可直连官方源）
+python setup_env.py --install --mode gpu
+python setup_env.py --install --mode cpu
 ```
 
-- **纯 CPU 环境**：将 `requirements.txt` 中的 `paddlepaddle-gpu` 替换为 `paddlepaddle>=2.6.2` 即可。
-- **Windows GPU 环境**：若 CUDA/cuDNN 动态库位于自定义目录，可通过环境变量 `CUDA_EXTRA_DLL_DIRS` 指定（多路径用 `;` 分隔）。
+> 若手动安装，也可在 Python 3.10 ~ 3.12 虚拟环境中执行 `pip install -r requirements.txt`（纯 CPU 环境将 `paddlepaddle-gpu` 替换为 `paddlepaddle`）。
+> Windows 若 CUDA/cuDNN 位于自定义目录，可通过环境变量 `CUDA_EXTRA_DLL_DIRS` 指定（多路径用 `;` 分隔）。
 
 ### 2. 启动 Web 网页工作台（推荐）
 

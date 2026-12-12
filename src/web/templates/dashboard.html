@@ -104,6 +104,14 @@
                         <input type="checkbox" id="chk-resume" checked>
                         <span>开启断点续跑 (跳过此前已成功项)</span>
                     </label>
+                    <label class="checkbox-label" title="宽松模式下只要18位身份证号与名单对上即直接通过，无需人工复核">
+                        <span>安全度:</span>
+                        <select id="dash-safety-level" class="select-field" style="width: auto; min-width: 175px;" onchange="onDashboardSafetyChange(this.value)">
+                            <option value="strict" {% if config.matching.safety_level == 'strict' %}selected{% endif %}>严格 (号+名双向高置信)</option>
+                            <option value="balanced" {% if config.matching.safety_level == 'balanced' %}selected{% endif %}>标准 (默认均衡)</option>
+                            <option value="relaxed" {% if config.matching.safety_level == 'relaxed' %}selected{% endif %}>宽松 (身份证对上直接过)</option>
+                        </select>
+                    </label>
                 </div>
                 <div class="control-right">
                     <a href="/review" class="btn btn-outline">
@@ -218,6 +226,28 @@ function startStatusPolling() {
 
 function clearLogs() {
     document.getElementById("log-console").innerHTML = '<div class="log-line text-muted">[已清空]</div>';
+}
+
+function onDashboardSafetyChange(level) {
+    fetch("/api/config", {
+        method: "POST",
+        headers: {"Content-Type": "application/json"},
+        body: JSON.stringify({safety_level: level})
+    })
+    .then(r => r.json())
+    .then(d => {
+        if (d.success) {
+            const labels = {
+                strict: "严格模式（号+名双向高置信才放行）",
+                balanced: "标准模式（默认均衡）",
+                relaxed: "宽松模式（身份证号对上即直接通过，免复核）"
+            };
+            showToast("安全度已切换为: " + (labels[level] || level), "success");
+        } else {
+            showToast(d.error || "切换安全度失败", "error");
+        }
+    })
+    .catch(err => showToast("保存安全度异常: " + err, "error"));
 }
 
 function triggerFileSelect() {

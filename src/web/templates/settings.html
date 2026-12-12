@@ -43,6 +43,20 @@
                 </div>
 
                 <div class="setting-section mt-4">
+                    <h4 class="section-title">识别匹配安全度</h4>
+
+                    <div class="form-group mb-3" style="max-width: 520px;">
+                        <label for="cfg-safety-level">匹配安全度级别:</label>
+                        <select id="cfg-safety-level" class="select-field">
+                            <option value="strict" {% if config.matching.safety_level == 'strict' %}selected{% endif %}>严格 — 必须身份证号与姓名双向精确一致且高置信度，否则送人工复核</option>
+                            <option value="balanced" {% if config.matching.safety_level == 'balanced' %}selected{% endif %}>标准（默认）— 身份证匹配且姓名一致/微小差异达标即通过，冲突送复核</option>
+                            <option value="relaxed" {% if config.matching.safety_level == 'relaxed' %}selected{% endif %}>宽松（身份证直通）— 只要 18 位身份证号与名单对上即直接通过，无需复核</option>
+                        </select>
+                        <p class="hint-text">在宽松模式下，即使画面未拍清姓名或姓名识别有误差，只要身份证号在名单中精确匹配即自动重命名归档。</p>
+                    </div>
+                </div>
+
+                <div class="setting-section mt-4">
                     <h4 class="section-title">硬件加速与服务选项</h4>
 
                     <div class="form-group mb-3">
@@ -67,6 +81,35 @@
             </form>
         </div>
     </div>
+
+    <!-- 运行环境、GPU/CUDA 与依赖体检卡片 -->
+    <div class="card max-w-800">
+        <div class="card-header">
+            <h3>运行环境与 GPU / CUDA 依赖检测</h3>
+            <div class="header-actions">
+                <button type="button" class="btn btn-sm btn-outline" onclick="loadEnvReport()">重新检测</button>
+            </div>
+        </div>
+        <div class="card-body">
+            <div id="env-summary-box" class="mb-3 text-muted">正在检测运行环境...</div>
+            <div class="table-container">
+                <table class="data-table">
+                    <thead>
+                        <tr>
+                            <th width="70">状态</th>
+                            <th width="120">模块</th>
+                            <th width="120">版本</th>
+                            <th>用途说明</th>
+                        </tr>
+                    </thead>
+                    <tbody id="env-pkg-tbody">
+                        <tr><td colspan="4" class="text-center text-muted">加载中...</td></tr>
+                    </tbody>
+                </table>
+            </div>
+            <div id="env-suggestions" class="mt-3"></div>
+        </div>
+    </div>
 </div>
 {% endblock %}
 
@@ -74,6 +117,7 @@
 <script>
 document.addEventListener("DOMContentLoaded", () => {
     updateTemplatePreview();
+    loadEnvReport();
     fetch("/api/system/idle")
         .then(r => r.json())
         .then(d => {
@@ -114,6 +158,7 @@ function saveSettings(e) {
         id_tail_digits: Number.isNaN(tailParsed) ? 4 : Math.max(0, Math.min(18, tailParsed)),
         copy_mode: document.getElementById("cfg-copy-mode").checked,
         use_gpu: document.getElementById("cfg-use-gpu").checked,
+        safety_level: document.getElementById("cfg-safety-level").value,
     };
 
     Promise.all([
@@ -136,6 +181,66 @@ function saveSettings(e) {
         }
     })
     .catch(err => showToast("保存异常: " + err, "error"));
+}
+
+function loadEnvReport() {
+    const sumBox = document.getElementById("env-summary-box");
+    const tbody = document.getElementById("env-pkg-tbody");
+    const sugBox = document.getElementById("env-suggestions");
+    sumBox.innerHTML = "正在检测 Python、显卡与依赖...";
+
+    fetch("/api/system/env")
+    .then(r => r.json())
+    .then(data => {
+        if (!data.success || !data.report) {
+            sumBox.innerHTML = `<span class="text-danger">检测失败: ${escapeHtml(data.error || "未知错误")}</span>`;
+            return;
+        }
+        const rep = data.report;
+        const gpuText = rep.gpu && rep.gpu.available
+            ? rep.gpu.gpus.map(g => `${g.name} (${g.memory_mb}MB)`).join(", ") + ` | 驱动 ${rep.gpu.driver_version || "-"} | CUDA ${rep.gpu.cuda_version || "-"}`
+            : "未检测到 NVIDIA 显卡（将使用 CPU）";
+        const gpuBadge = rep.gpu_ready
+            ? '<span class="badge badge-success">GPU 加速已就绪</span>'
+            : '<span class="badge badge-review">当前为 CPU 模式</span>';
+        const cudnnBadge = rep.cuda_libs && rep.cuda_libs.has_cudnn
+            ? '<span class="badge badge-success">cuDNN 已就绪</span>'
+            : '<span class="badge badge-review">缺少 cuDNN</span>';
+
+        sumBox.innerHTML = `
+            <div class="detail-grid">
+                <div><span class="detail-label">操作系统:</span><span>${escapeHtml(rep.os)}</span></div>
+                <div><span class="detail-label">Python:</span><span class="mono-text">${escapeHtml(rep.python_version)}</span></div>
+                <div><span class="detail-label">显卡信息:</span><span>${escapeHtml(gpuText)}</span></div>
+                <div><span class="detail-label">加速状态:</span>${gpuBadge} ${cudnnBadge}</div>
+            </div>
+        `;
+
+        tbody.innerHTML = (rep.packages || []).map(p => `
+            <tr>
+                <td><span class="badge ${p.installed ? 'badge-success' : 'badge-danger'}">${p.installed ? '已安装' : '缺失'}</span></td>
+                <td class="mono-text bold-text">${escapeHtml(p.module)}</td>
+                <td class="mono-text">${escapeHtml(p.version || "-")}</td>
+                <td class="text-muted">${escapeHtml(p.description)}</td>
+            </tr>
+        `).join("");
+
+        if (rep.suggestions && rep.suggestions.length > 0) {
+            sugBox.innerHTML = `
+                <div class="hint-text" style="background:#fff6e0;border:1px solid #ebd29b;padding:8px 10px;border-radius:2px;color:#6e4300;">
+                    <strong>优化建议：</strong>
+                    <ul style="margin:4px 0 0 18px;">
+                        ${rep.suggestions.map(s => `<li>${escapeHtml(s)}</li>`).join("")}
+                    </ul>
+                </div>
+            `;
+        } else {
+            sugBox.innerHTML = '<div class="hint-text" style="color:var(--success);">所有核心依赖与运行环境均已就绪。</div>';
+        }
+    })
+    .catch(err => {
+        sumBox.innerHTML = `<span class="text-danger">检测请求异常: ${escapeHtml(String(err))}</span>`;
+    });
 }
 </script>
 {% endblock %}

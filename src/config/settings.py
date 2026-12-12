@@ -36,6 +36,7 @@ class IdentitySettings:
 
 @dataclass
 class MatchingSettings:
+    safety_level: str = "balanced"  # "strict" | "balanced" | "relaxed" (身份证对上直过)
     high_threshold: float = 0.85
     medium_threshold: float = 0.65
     allow_medium_auto: bool = False
