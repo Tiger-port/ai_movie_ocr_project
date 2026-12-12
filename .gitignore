@@ -26,14 +26,14 @@ ENV/
 .DS_Store
 Thumbs.db
 
-# ── 敏感业务数据与运行期目录（严禁提交到公开仓库） ──
-input_videos/
-output_videos/
-review/
-data/
-cache/
-logs/
-project/
+# ── 敏感业务数据与运行期目录（仅忽略仓库根目录，避免误伤 src/project/ 等源码目录） ──
+/input_videos/
+/output_videos/
+/review/
+/data/
+/cache/
+/logs/
+/project/
 
 # 常见个人隐私与媒体/表格文件兜底忽略
 *.db
